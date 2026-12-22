@@ -42,6 +42,9 @@ const config = {
     boundaryValidationMinSpanMeters: parseInt(process.env.BOUNDARY_VALIDATION_MIN_SPAN_METERS || '10', 10),
 };
 
+const { loadOptionalShoreline, offshoreHint, isNotFoundDiagnostics } = require('./lib/offshore');
+const shoreline = loadOptionalShoreline(process.env.GSHHG_FILE);
+const retryNotFound = process.argv.includes('--retry-not-found');
 const isForceMode = process.argv.includes('--force');
 const shouldClearCache = process.argv.includes('--clear-cache');
 const clearCacheOnly = process.argv.includes('--clear-cache-only');
@@ -50,7 +53,7 @@ let locationMap = {};
 const addressCache = new Map();
 const MAX_CACHE_SIZE = 50000;
 const CACHE_TTL_DAYS = 180;
-const NOT_FOUND_CACHE_TTL_DAYS = parseInt(process.env.NOT_FOUND_CACHE_TTL_DAYS || '30', 10);
+const NOT_FOUND_CACHE_TTL_DAYS = parseInt(process.env.NOT_FOUND_CACHE_TTL_DAYS || '90', 10);
 
 const FAST_TRACK_CHUNK_SIZE = 2000;
 const DB_UPDATE_CHUNK_SIZE = 1000;
@@ -201,7 +204,8 @@ async function warmUpCache(client) {
          )
          OR (
              COALESCE("status", 'success') = 'not_found'
-             AND "updated_at" >= CURRENT_TIMESTAMP - ($2 * INTERVAL '1 day')
+             AND ("failure_reason" LIKE 'offshore:%'
+                  OR "updated_at" >= CURRENT_TIMESTAMP - ($2 * INTERVAL '1 day'))
          )
          OR (
              COALESCE("status", 'success') = 'review_required'
@@ -211,6 +215,7 @@ async function warmUpCache(client) {
     );
 
     for (const row of res.rows) {
+        if (retryNotFound && row.status === 'not_found') continue;
         setMemoryCache(row.cache_key, {
             country: row.country || '',
             state: row.state,
@@ -267,12 +272,19 @@ async function upsertCache(client, cacheKey, address) {
     );
 }
 
-function isNotFoundDiagnostics(diagnostics) {
-    const vworldReason = String(diagnostics?.vworld?.reason || '').toUpperCase();
-    const naverReason = String(diagnostics?.naver?.reason || '');
-    const vworldNotFound = vworldReason === 'NOT_FOUND';
-    const naverNotFound = naverReason.includes('결과가 없습니다');
-    return vworldNotFound && naverNotFound;
+// Enrich a previously confirmed miss without another provider request.
+async function annotateOffshore(client, cluster, cached) {
+    if (!shoreline || cached.failureReason !== 'not-found') return;
+    const hint = offshoreHint(shoreline, cluster);
+    if (!hint) return;
+    const reason = 'offshore:' + hint;
+    const result = await client.query(
+        `UPDATE "custom_geo_geocode_cache"
+            SET "failure_reason" = $2
+          WHERE "cache_key" = $1 AND "status" = 'not_found' AND "failure_reason" = 'not-found'`,
+        [getGeoCacheKeyForCluster(cluster), reason],
+    );
+    if (result.rowCount) cached.failureReason = reason;
 }
 
 function buildStructuredAddress(result) {
@@ -396,7 +408,10 @@ async function getClusterAddress(client, cluster) {
         address.validationDetails = validation;
     }
 
-    if (!address) {
+    const diagnostics = result?.diagnostics || null;
+    const confirmedMiss = isNotFoundDiagnostics(diagnostics);
+    const hint = confirmedMiss && offshoreHint(shoreline, cluster);
+    if (!address && !hint && confirmedMiss) {
         const korState = translateLocation(cluster.points[0]?.state);
         const korCity = translateLocation(cluster.points[0]?.city);
         if (korState || korCity) {
@@ -417,20 +432,17 @@ async function getClusterAddress(client, cluster) {
         }
     }
     if (!address) {
-        const diagnostics = result?.diagnostics || null;
-        if (isNotFoundDiagnostics(diagnostics)) {
+        if (confirmedMiss) {
             const negativeCache = {
                 state: '',
                 city: '',
                 status: 'not_found',
                 validationStatus: 'not_found',
                 validationDetails: { reason: 'not-found' },
-                failureReason: 'not-found',
+                failureReason: hint ? 'offshore:' + hint : 'not-found',
             };
             setMemoryCache(cacheKey, negativeCache);
-            try {
-                await upsertCache(client, cacheKey, negativeCache);
-            } catch (e) {}
+            await upsertCache(client, cacheKey, negativeCache);
             return { address: null, diagnostics, cacheStatus: 'not_found' };
         }
         return { address: null, diagnostics, cacheStatus: 'miss' };
@@ -735,6 +747,7 @@ async function main(forceUpdate = false) {
             if (!cached) {
                 apiTrackClusters.push(cluster);
             } else if (cached.status === 'not_found') {
+                await annotateOffshore(client, cluster, cached);
                 negativeCacheClusters.push(cluster);
             } else if (cached.status === 'review_required') {
                 reviewRequiredClusters.push(cluster);
@@ -767,6 +780,7 @@ async function main(forceUpdate = false) {
         let negativeCacheSkippedPhotos = negativeCachePhotos;
         let apiCallCount = 0;
         let apiAttemptedClusters = 0;
+        let confirmedMisses = 0;
         let apiFailedClusters = 0;
         let apiReviewRequiredClusters = 0;
         let apiFailureLogCount = 0;
@@ -872,6 +886,8 @@ async function main(forceUpdate = false) {
                 } else if (cacheStatus === 'review_required') {
                     apiReviewRequiredClusters++;
                     reviewRequiredPhotos += cluster.assetCount;
+                } else if (cacheStatus === 'not_found') {
+                    confirmedMisses++;
                 } else {
                     apiFailedClusters++;
                     if (apiFailureLogCount < API_FAILURE_LOG_LIMIT) {
@@ -910,6 +926,7 @@ async function main(forceUpdate = false) {
         console.log(` ├─ API 반영: ${apiTrackUpdated}건`);
         console.log(` ├─ API 시도 클러스터: ${apiAttemptedClusters}개`);
         console.log(` ├─ 실제 VWorld/Naver 성공 클러스터: ${apiCallCount}개`);
+        console.log(` ├─ 신규 주소 없음: ${confirmedMisses}개`);
         console.log(` ├─ API 실패 클러스터: ${apiFailedClusters}개`);
         console.log(` └─ 총 DB 반영: ${totalUpdated}건`);
         if (totalUpdated === 0 && negativeCacheSkippedPhotos > 0) {
@@ -932,6 +949,7 @@ async function main(forceUpdate = false) {
                 apiTrackUpdated,
                 apiAttemptedClusters,
                 apiCallCount,
+                confirmedMisses,
                 apiFailedClusters,
                 totalUpdated,
             },
@@ -961,7 +979,7 @@ async function main(forceUpdate = false) {
     }
 }
 
-if (isForceMode || shouldClearCache || clearCacheOnly) {
+if (retryNotFound || isForceMode || shouldClearCache || clearCacheOnly) {
     main(isForceMode).then(() => process.exit(0));
 } else {
     main(false);
