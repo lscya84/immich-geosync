@@ -705,8 +705,13 @@ app.get('/api/assets/:id/thumbnail', async (req, res) => {
   }
 });
 
+const { retryDatabase } = require('./lib/db-retry');
+
 async function main() {
-  await ensureAdminTables();
+  await retryDatabase(ensureAdminTables, {
+    dbRetryLimit: Number(process.env.DB_RETRY_LIMIT || 10),
+    dbRetryDelayMs: Number(process.env.DB_RETRY_DELAY_MS || 2000),
+  });
   app.listen(port, () => {
     console.log(`🗺️ Immich GeoSync Admin listening on http://0.0.0.0:${port}/admin/`);
 

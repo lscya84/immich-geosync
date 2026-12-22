@@ -1,6 +1,8 @@
 require('dotenv').config({ path: '/app/.env', quiet: true });
 
 const { Client } = require('pg');
+const { openDatabase } = require('./lib/db-retry');
+const { checkCredentials } = require('./lib/providers');
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
@@ -677,39 +679,13 @@ async function main(forceUpdate = false) {
 
     isRunning = true;
     activeRunId = randomUUID();
-    const client = new Client(config.db);
-    const logClient = new Client(config.db);
-
-    let connected = false;
-    let retryCount = 0;
-
-    while (!connected && retryCount < config.dbRetryLimit) {
-        try {
-            await client.connect();
-            connected = true;
-
-            if (retryCount > 0) {
-                console.log(`[${nowKst()}] ✅ DB 연결 성공 (재시도 ${retryCount}회차)`);
-            }
-        } catch (err) {
-            retryCount++;
-
-            if (retryCount >= config.dbRetryLimit) {
-                console.error(`[${nowKst()}] ❌ DB 연결 실패 (최대 재시도 횟수 초과):`, err.message);
-                isRunning = false;
-
-                return;
-            }
-
-            const delay = config.dbRetryDelayMs * Math.pow(2, retryCount - 1);
-            console.warn(`[${nowKst()}] ⚠️ DB 연결 실패 (${err.message}). ${delay / 1000}초 후 재시도합니다... (${retryCount}/${config.dbRetryLimit})`);
-            await sleep(delay);
-        }
-    }
+    let logClient;
+    let client;
 
     try {
+        client = await openDatabase(Client, config, sleep);
         await ensureWorkerMonitorTables(client);
-        await logClient.connect();
+        logClient = await openDatabase(Client, config, sleep);
         activeLogClient = logClient;
         await startWorkerRun(client, {
             id: activeRunId,
@@ -735,6 +711,7 @@ async function main(forceUpdate = false) {
             }
         }
 
+        await checkCredentials(config);
         const warmedCount = await warmUpCache(client);
         console.log(`[${nowKst()}] 🔥 캐시 워밍업 완료: ${warmedCount}건 적재`);
 
@@ -900,7 +877,7 @@ async function main(forceUpdate = false) {
                     overrideItems.push({ assetId, state: overrideAddress.state, city: overrideAddress.city });
                 }
 
-                if (overrideAddress.source === 'override-single-cluster-vworld') {
+                if (['override-single-cluster-vworld', 'override-single-cluster-naver'].includes(overrideAddress.source)) {
                     await sleep(config.delay);
                 }
             }
@@ -1063,11 +1040,11 @@ async function main(forceUpdate = false) {
         await logWriteQueue;
 
         try {
-            await logClient.end();
+            await logClient?.end();
         } catch (e) {}
 
         try {
-            await client.end();
+            await client?.end();
         } catch (e) {}
 
         activeRunId = null;

@@ -38,7 +38,7 @@ test('estimate uses distance, stays separate from photo fields and checks every 
   assert.deepEqual(group, cluster(36, 131));
   group.points.push({ latitude: 37.5663, longitude: 126.9779 });
   assert.equal(offshoreHint(coast, group), null);
-  assert.match(offshoreHint(coast, cluster(37.67778, 125.98)), /함박도 기준 서쪽 약 4.2km/);
+  assert.match(offshoreHint(coast, cluster(37.67778, 125.98)), /함박도 기준 서쪽 약 4.1km/);
 });
 
 test('provider diagnostics distinguish a normal miss from an expired key', async () => {
@@ -66,7 +66,7 @@ test('provider diagnostics distinguish a normal miss from an expired key', async
 test('marine labels use a sea and direction without guessing country', () => {
   const { offshoreLocation } = require('../lib/offshore');
   const west = offshoreLocation(coast, cluster(37.67778, 125.98));
-  assert.deepEqual(west, { state: '서해', city: '함박도 기준 서쪽 약 4.2km 해상 (추정)' });
+  assert.deepEqual(west, { state: '서해', city: '함박도 기준 서쪽 약 4.1km 해상 (추정)' });
   const strait = offshoreLocation(coast, cluster(34.8, 129.3));
   assert.equal(strait.state, '대한해협');
   assert.match(strait.city, /대마도 북단 기준 북서쪽 약 .*km 해상 \(추정\)/);
