@@ -1,4 +1,5 @@
 require('dotenv').config({ path: '/app/.env', quiet: true });
+
 const { Client } = require('pg');
 const fs = require('fs');
 const path = require('path');
@@ -7,12 +8,14 @@ const { reverseGeocode, translateLocation } = require('./lib/geocode');
 const { findMatchingRule, findMatchingGeometryEntity, buildRuleAddress } = require('./lib/override-rules');
 const { buildClusterRuleAddress } = require('./lib/cluster-rule-address');
 const { clusterRowsByGrid, selectRepresentativeCoordinate, partitionRowsByRules } = require('./lib/spatial-clustering');
+
 const {
     normalizeAdministrativeKey,
     isSouthKoreanAddress,
     isWithinSouthKoreaBoundary,
     getBoundaryValidationPoints,
 } = require('./lib/address-validation');
+
 const {
     ensureWorkerMonitorTables,
     startWorkerRun,
@@ -83,8 +86,10 @@ function getWorkerRuntimeConfig() {
 }
 
 function stringifyLogArg(arg) {
-    if (typeof arg === 'string') return arg;
+    if (Object.prototype.toString.call(arg) === '[object String]') return arg;
+
     if (arg instanceof Error) return arg.stack || arg.message;
+
     try {
         return JSON.stringify(arg);
     } catch (error) {
@@ -97,6 +102,7 @@ function mirrorConsoleToDb(level, args) {
     const logClient = activeLogClient;
     const runId = activeRunId;
     const message = args.map(stringifyLogArg).join(' ');
+
     const writePromise = logWriteQueue.then(() => appendWorkerLog(logClient, {
         runId,
         level,
@@ -106,6 +112,7 @@ function mirrorConsoleToDb(level, args) {
     }).finally(() => {
         pendingLogWrites.delete(writePromise);
     });
+
     logWriteQueue = writePromise;
     pendingLogWrites.add(writePromise);
 }
@@ -114,10 +121,12 @@ console.log = (...args) => {
     originalConsole.log(...args);
     mirrorConsoleToDb('info', args);
 };
+
 console.warn = (...args) => {
     originalConsole.warn(...args);
     mirrorConsoleToDb('warn', args);
 };
+
 console.error = (...args) => {
     originalConsole.error(...args);
     mirrorConsoleToDb('error', args);
@@ -125,6 +134,7 @@ console.error = (...args) => {
 
 try {
     const mappingPath = path.join(__dirname, 'mapping.json');
+
     if (fs.existsSync(mappingPath)) {
         locationMap = JSON.parse(fs.readFileSync(mappingPath, 'utf8'));
     }
@@ -144,9 +154,11 @@ function buildClusterKey(lat, lon, radiusMeters = 15) {
 
 function getGeoCacheKeyForCluster(cluster) {
     if (cluster?.geoCacheKey) return cluster.geoCacheKey;
+
     if (Number.isFinite(cluster?.centroidLat) && Number.isFinite(cluster?.centroidLon)) {
         return buildClusterKey(cluster.centroidLat, cluster.centroidLon, config.clusterRadiusMeters);
     }
+
     return cluster?.clusterKey;
 }
 
@@ -155,6 +167,7 @@ function setMemoryCache(cacheKey, value, enforceLimit = true) {
         const firstKey = addressCache.keys().next().value;
         addressCache.delete(firstKey);
     }
+
     addressCache.set(cacheKey, value);
 }
 
@@ -180,11 +193,13 @@ async function ensureCacheTable(client) {
     `);
     await client.query(`ALTER TABLE "custom_geo_geocode_cache" ADD COLUMN IF NOT EXISTS "status" VARCHAR`);
     await client.query(`ALTER TABLE "custom_geo_geocode_cache" ADD COLUMN IF NOT EXISTS "failure_reason" VARCHAR`);
+
     const structuredColumns = [
         ['country', 'VARCHAR'], ['legal_dong', 'VARCHAR'], ['road_address', 'TEXT'],
         ['jibun_address', 'TEXT'], ['building_name', 'VARCHAR'], ['provider', 'VARCHAR'],
         ['provider_agreement', 'BOOLEAN'], ['validation_status', 'VARCHAR'], ['validation_details', 'JSONB'],
     ];
+
     for (const [column, type] of structuredColumns) {
         await client.query(`ALTER TABLE "custom_geo_geocode_cache" ADD COLUMN IF NOT EXISTS "${column}" ${type}`);
     }
@@ -276,14 +291,17 @@ async function upsertCache(client, cacheKey, address) {
 async function annotateOffshore(client, cluster, cached) {
     if (!shoreline || cached.failureReason !== 'not-found') return;
     const hint = offshoreHint(shoreline, cluster);
+
     if (!hint) return;
     const reason = 'offshore:' + hint;
+
     const result = await client.query(
         `UPDATE "custom_geo_geocode_cache"
             SET "failure_reason" = $2
           WHERE "cache_key" = $1 AND "status" = 'not_found' AND "failure_reason" = 'not-found'`,
         [getGeoCacheKeyForCluster(cluster), reason],
     );
+
     if (result.rowCount) cached.failureReason = reason;
 }
 
@@ -304,12 +322,15 @@ function buildStructuredAddress(result) {
 
 async function validateClusterAddress(cluster, result) {
     const address = buildStructuredAddress(result);
+
     if (!isWithinSouthKoreaBoundary(cluster.centroidLat, cluster.centroidLon)) {
         return { valid: false, reason: 'outside-south-korea-boundary', checkedPoints: 1 };
     }
+
     if (!isSouthKoreanAddress(address)) {
         return { valid: false, reason: 'outside-south-korea-or-invalid-state', checkedPoints: 1 };
     }
+
     if (address.providerAgreement === false) {
         return {
             valid: false,
@@ -322,6 +343,7 @@ async function validateClusterAddress(cluster, result) {
     const boundaryPoints = getBoundaryValidationPoints(cluster, config.boundaryValidationMinSpanMeters);
     const representativeKey = normalizeAdministrativeKey(address);
     const checked = [];
+
     for (const point of boundaryPoints) {
         const boundaryResult = await reverseGeocode(point.latitude, point.longitude, {
             naverId: config.naverId,
@@ -332,21 +354,26 @@ async function validateClusterAddress(cluster, result) {
             preferBuildingName: false,
             includeRaw: false,
         });
+
         const boundaryAddress = boundaryResult?.ok ? buildStructuredAddress(boundaryResult) : null;
         checked.push({
             latitude: point.latitude,
             longitude: point.longitude,
             addressKey: boundaryAddress ? normalizeAdministrativeKey(boundaryAddress) : '',
         });
+
         if (!boundaryAddress || !isSouthKoreanAddress(boundaryAddress)) {
             return { valid: false, reason: 'boundary-point-unresolved', checkedPoints: checked.length + 1, checked };
         }
+
         if (!isWithinSouthKoreaBoundary(point.latitude, point.longitude)) {
             return { valid: false, reason: 'boundary-point-outside-south-korea', checkedPoints: checked.length + 1, checked };
         }
+
         if (normalizeAdministrativeKey(boundaryAddress) !== representativeKey) {
             return { valid: false, reason: 'boundary-address-mismatch', checkedPoints: checked.length + 1, checked };
         }
+
         if (config.delay > 0) await sleep(config.delay);
     }
 
@@ -361,8 +388,10 @@ async function cacheReviewRequired(client, cacheKey, address, validation) {
         validationDetails: validation,
         failureReason: validation.reason || 'review-required',
     };
+
     setMemoryCache(cacheKey, review);
     await upsertCache(client, cacheKey, review);
+
     return { address: null, diagnostics: null, cacheStatus: 'review_required', validation };
 }
 
@@ -371,6 +400,7 @@ async function getClusterAddress(client, cluster) {
 
     if (addressCache.has(cacheKey)) {
         const cached = addressCache.get(cacheKey);
+
         if (cached.status === 'not_found') {
             return {
                 address: null,
@@ -381,9 +411,11 @@ async function getClusterAddress(client, cluster) {
                 cacheStatus: 'not_found',
             };
         }
+
         if (cached.status === 'review_required') {
             return { address: null, diagnostics: null, cacheStatus: 'review_required', validation: cached.validationDetails };
         }
+
         return { address: { ...cached, source: 'memory' }, diagnostics: null, cacheStatus: 'success' };
     }
 
@@ -398,12 +430,15 @@ async function getClusterAddress(client, cluster) {
     });
 
     let address = null;
+
     if (result?.ok) {
         address = buildStructuredAddress(result);
         const validation = await validateClusterAddress(cluster, result);
+
         if (!validation.valid) {
             return cacheReviewRequired(client, cacheKey, address, validation);
         }
+
         address.validationStatus = 'validated';
         address.validationDetails = validation;
     }
@@ -411,9 +446,11 @@ async function getClusterAddress(client, cluster) {
     const diagnostics = result?.diagnostics || null;
     const confirmedMiss = isNotFoundDiagnostics(diagnostics);
     const hint = confirmedMiss && offshoreHint(shoreline, cluster);
+
     if (!address && !hint && confirmedMiss) {
         const korState = translateLocation(cluster.points[0]?.state);
         const korCity = translateLocation(cluster.points[0]?.city);
+
         if (korState || korCity) {
             address = {
                 country: '대한민국',
@@ -431,6 +468,7 @@ async function getClusterAddress(client, cluster) {
             };
         }
     }
+
     if (!address) {
         if (confirmedMiss) {
             const negativeCache = {
@@ -441,16 +479,20 @@ async function getClusterAddress(client, cluster) {
                 validationDetails: { reason: 'not-found' },
                 failureReason: hint ? 'offshore:' + hint : 'not-found',
             };
+
             setMemoryCache(cacheKey, negativeCache);
             await upsertCache(client, cacheKey, negativeCache);
+
             return { address: null, diagnostics, cacheStatus: 'not_found' };
         }
+
         return { address: null, diagnostics, cacheStatus: 'miss' };
     }
 
     address.status = 'success';
     address.failureReason = '';
     setMemoryCache(cacheKey, address);
+
     try {
         await upsertCache(client, cacheKey, address);
     } catch (e) {}
@@ -526,6 +568,7 @@ async function updateAssetChunk(client, items) {
     `;
 
     const result = await client.query(query, values);
+
     return result.rowCount || 0;
 }
 
@@ -544,6 +587,7 @@ const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 
 function createEntityCluster(key, rows, entityField, entity) {
     const representative = selectRepresentativeCoordinate(rows);
+
     return {
         clusterId: key,
         clusterKey: key,
@@ -560,10 +604,13 @@ function createEntityCluster(key, rows, entityField, entity) {
 
 function partitionRowsByOverride(rows, overrideRules) {
     const { matches, remainingRows } = partitionRowsByRules(rows, overrideRules, findMatchingRule);
+
     const overrideClusters = matches.map(({ rule, rows: matchedRows }) => {
         const cluster = createEntityCluster(`override:${rule.id}`, matchedRows, 'overrideRule', rule);
+
         return { ...cluster, overrideAddress: buildRuleAddress(rule), cacheKey: cluster.geoCacheKey };
     });
+
     return { overrideClusters, remainingRows };
 }
 
@@ -573,18 +620,21 @@ function clusterRows(rows, radiusMeters, clusterGroups = []) {
 
     for (const row of rows) {
         const group = findMatchingGeometryEntity(Number(row.latitude), Number(row.longitude), clusterGroups);
+
         if (!group) {
             ungrouped.push(row);
             continue;
         }
 
         const key = `manual-group:${group.id}`;
+
         if (!groupedMap.has(key)) groupedMap.set(key, { group, rows: [] });
         groupedMap.get(key).rows.push(row);
     }
 
     const manualClusters = [...groupedMap.entries()].map(([key, { group, rows: matchedRows }]) =>
         createEntityCluster(key, matchedRows, 'manualGroup', group));
+
     return [...manualClusters, ...clusterRowsByGrid(ungrouped, radiusMeters)];
 }
 
@@ -621,6 +671,7 @@ async function listEnabledClusterGroups(client) {
 async function main(forceUpdate = false) {
     if (isRunning) {
         console.log(`[${nowKst()}] ⏳ 이미 작업이 진행 중입니다. 스킵합니다.`);
+
         return;
     }
 
@@ -636,16 +687,20 @@ async function main(forceUpdate = false) {
         try {
             await client.connect();
             connected = true;
+
             if (retryCount > 0) {
                 console.log(`[${nowKst()}] ✅ DB 연결 성공 (재시도 ${retryCount}회차)`);
             }
         } catch (err) {
             retryCount++;
+
             if (retryCount >= config.dbRetryLimit) {
                 console.error(`[${nowKst()}] ❌ DB 연결 실패 (최대 재시도 횟수 초과):`, err.message);
                 isRunning = false;
+
                 return;
             }
+
             const delay = config.dbRetryDelayMs * Math.pow(2, retryCount - 1);
             console.warn(`[${nowKst()}] ⚠️ DB 연결 실패 (${err.message}). ${delay / 1000}초 후 재시도합니다... (${retryCount}/${config.dbRetryLimit})`);
             await sleep(delay);
@@ -668,12 +723,14 @@ async function main(forceUpdate = false) {
             console.log(`[${nowKst()}] 🧹 캐시 삭제 시작`);
             await clearAllCache(client);
             console.log(`[${nowKst()}] ✅ 메모리/DB 캐시 삭제 완료`);
+
             if (clearCacheOnly) {
                 await finishWorkerRun(client, {
                     id: activeRunId,
                     status: 'completed',
                     summary: { mode: 'clear-cache-only' },
                 });
+
                 return;
             }
         }
@@ -713,6 +770,7 @@ async function main(forceUpdate = false) {
                 status: 'completed',
                 summary: { targetPhotos: 0, totalUpdated: 0 },
             });
+
             return;
         }
 
@@ -730,6 +788,7 @@ async function main(forceUpdate = false) {
 
         for (const cluster of overrideClusters) {
             const cached = addressCache.get(cluster.cacheKey);
+
             if (!cached) {
                 overrideCacheFillClusters.push(cluster);
                 overrideCacheWarmMisses++;
@@ -794,8 +853,10 @@ async function main(forceUpdate = false) {
 
         if (overrideCacheFillClusters.length > 0) {
             console.log(`[${nowKst()}] 🧱 Polygon 대상 캐시 보강 시작: ${overrideCacheFillClusters.length}개 클러스터`);
+
             for (const cluster of overrideCacheFillClusters) {
                 const { address, cacheStatus } = await getClusterAddress(client, cluster);
+
                 if (address) {
                     overrideCacheFilledSuccess++;
                 } else if (cacheStatus === 'not_found') {
@@ -803,16 +864,19 @@ async function main(forceUpdate = false) {
                 } else {
                     overrideCacheFilledMiss++;
                 }
+
                 if (address?.source === 'api') {
                     await sleep(config.delay);
                 }
             }
+
             console.log(`[${nowKst()}] ✅ Polygon 대상 캐시 보강 완료: success ${overrideCacheFilledSuccess}, not_found ${overrideCacheFilledNotFound}, miss ${overrideCacheFilledMiss}`);
         }
 
         if (overrideClusters.length > 0) {
             console.log(`[${nowKst()}] 🧷 Polygon Phase 시작: 수동 rule 적용 (${overrideClusters.length}개 / ${overridePhotos}장)`);
             const overrideItems = [];
+
             for (const cluster of overrideClusters) {
                 const overrideAddress = cluster.overrideRule.treatAsSingleCluster === true
                     ? await buildClusterRuleAddress(cluster.overrideRule, config, {
@@ -820,6 +884,7 @@ async function main(forceUpdate = false) {
                         fallbackCity: cluster.points[0]?.city,
                     })
                     : cluster.overrideAddress;
+
                 for (const assetId of cluster.assetIds) {
                     overrideItems.push({ assetId, state: overrideAddress.state, city: overrideAddress.city });
                 }
@@ -828,6 +893,7 @@ async function main(forceUpdate = false) {
                     await sleep(config.delay);
                 }
             }
+
             overrideUpdated = await bulkUpdateAssets(client, overrideItems);
             totalUpdated += overrideUpdated;
             console.log(`[${nowKst()}] ✅ Polygon Phase 완료: ${overrideUpdated}건 반영`);
@@ -841,10 +907,13 @@ async function main(forceUpdate = false) {
 
             for (const cluster of chunk) {
                 const cached = addressCache.get(getGeoCacheKeyForCluster(cluster));
+
                 if (!cached) continue;
+
                 for (const assetId of cluster.assetIds) {
                     updateItems.push({ assetId, state: cached.state, city: cached.city });
                 }
+
                 fastPrepared += cluster.assetCount;
             }
 
@@ -871,7 +940,9 @@ async function main(forceUpdate = false) {
 
                 const { address, diagnostics, cacheStatus } = await getClusterAddress(client, cluster);
                 const attempted = Boolean(diagnostics?.vworld?.attempted || diagnostics?.naver?.attempted);
+
                 if (attempted) apiAttemptedClusters++;
+
                 if (address?.source === 'api') apiCallCount++;
 
                 if (address) {
@@ -880,6 +951,7 @@ async function main(forceUpdate = false) {
                         state: address.state,
                         city: address.city,
                     }));
+
                     const updated = await bulkUpdateAssets(client, updateItems);
                     apiTrackUpdated += updated;
                     totalUpdated += updated;
@@ -890,6 +962,7 @@ async function main(forceUpdate = false) {
                     confirmedMisses++;
                 } else {
                     apiFailedClusters++;
+
                     if (apiFailureLogCount < API_FAILURE_LOG_LIMIT) {
                         apiFailureLogCount++;
                         console.warn(`[${nowKst()}] ⚠️ API Phase 실패 샘플 ${apiFailureLogCount}/${API_FAILURE_LOG_LIMIT}: clusterKey=${cluster.clusterKey}, vworld=${diagnostics?.vworld?.reason || 'none'}${diagnostics?.vworld?.statusCode ? `(${diagnostics.vworld.statusCode})` : ''}, naver=${diagnostics?.naver?.reason || 'none'}${diagnostics?.naver?.statusCode ? `(${diagnostics.naver.statusCode})` : ''}`);
@@ -909,6 +982,7 @@ async function main(forceUpdate = false) {
 
             console.log(`[${nowKst()}] ✅ API Phase 완료: ${apiTrackUpdated}건 반영`);
         }
+
         console.log(`[${nowKst()}] 🎉 작업 완료 상세 리포트`);
         console.log(` ┌─ 캐시 워밍업 적재: ${warmedCount}건`);
         console.log(` ├─ 총 클러스터 수: ${clusters.length + overrideClusters.length}개`);
@@ -929,9 +1003,11 @@ async function main(forceUpdate = false) {
         console.log(` ├─ 신규 주소 없음: ${confirmedMisses}개`);
         console.log(` ├─ API 실패 클러스터: ${apiFailedClusters}개`);
         console.log(` └─ 총 DB 반영: ${totalUpdated}건`);
+
         if (totalUpdated === 0 && negativeCacheSkippedPhotos > 0) {
             console.log(`[${nowKst()}] ℹ️ DB 반영 0건은 정상일 수 있습니다. 이번 배치는 cache not_found 보류 사진(${negativeCacheSkippedPhotos}건)만 포함되어 최종 반영이 생략되었습니다.`);
         }
+
         await finishWorkerRun(client, {
             id: activeRunId,
             status: 'completed',
@@ -956,6 +1032,7 @@ async function main(forceUpdate = false) {
         });
     } catch (err) {
         console.error('❌ [DB 에러]', err.message);
+
         if (activeLogClient && activeRunId) {
             try {
                 await finishWorkerRun(client, {
@@ -968,12 +1045,15 @@ async function main(forceUpdate = false) {
     } finally {
         activeLogClient = null;
         await logWriteQueue;
+
         try {
             await logClient.end();
         } catch (e) {}
+
         try {
             await client.end();
         } catch (e) {}
+
         activeRunId = null;
         isRunning = false;
     }

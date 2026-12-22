@@ -3,7 +3,7 @@ let clusterLoadTimer = null;
 let clusterRequestSeq = 0;
 let latestClusterRenderSeq = 0;
 let clusterRequestController = null;
-let draftShape = null;
+let draftPolygon = null;
 let draftGuideLine = null;
 let editingPolygon = null;
 let selectedPhotoMarker = null;
@@ -116,15 +116,19 @@ function getAdminToken() {
 function setAdminToken(token) {
   if (!token) {
     window.localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+
     return;
   }
+
   window.localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
 }
 
 function attachAdminToken(options = {}) {
   const token = getAdminToken();
   const headers = new Headers(options.headers || {});
+
   if (token) headers.set('x-admin-token', token);
+
   return { ...options, headers };
 }
 
@@ -136,22 +140,29 @@ function setActiveView(viewName) {
     view.classList.toggle('is-active', view.dataset.view === viewName);
   });
   setMobilePanelOpen(false);
+
   if (viewName === 'map') syncMapLayout();
+
   if (viewName === 'worker') {
     loadWorkerSnapshot().catch((error) => {
       console.error(error);
+
       if (workerStatus) workerStatus.textContent = error.message || '워커 상태를 불러오지 못했습니다.';
     });
   }
+
   if (viewName === 'settings') {
     loadSettings().catch((error) => {
       console.error(error);
+
       if (settingsStatus) settingsStatus.textContent = error.message || '환경 설정을 불러오지 못했습니다.';
     });
   }
+
   if (viewName === 'cache') {
     loadClusterCacheList().catch((error) => {
       console.error(error);
+
       if (cacheStatus) cacheStatus.textContent = error.message || '캐시 목록을 불러오지 못했습니다.';
     });
   }
@@ -181,25 +192,31 @@ function setRuleModalOpen(open) {
 
 function closeRuleModal({ resetForm = true } = {}) {
   setRuleModalOpen(false);
+
   if (editingRuleId) cancelEditing(false);
   else resetDraft();
+
   if (resetForm) resetRuleForm();
 }
 
 function getAssetDateKey(value) {
   if (!value) return '';
   const date = new Date(value);
+
   if (Number.isNaN(date.getTime())) return '';
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
+
   return `${year}-${month}-${day}`;
 }
 
 function formatAssetDate(value) {
   if (!value) return '';
   const date = new Date(value);
+
   if (Number.isNaN(date.getTime())) return '';
+
   return new Intl.DateTimeFormat('ko-KR', {
     year: 'numeric',
     month: '2-digit',
@@ -212,7 +229,9 @@ function formatAssetDate(value) {
 function formatAssetDateGroupLabel(value) {
   if (!value) return '';
   const date = new Date(value);
+
   if (Number.isNaN(date.getTime())) return '';
+
   return new Intl.DateTimeFormat('ko-KR', {
     year: 'numeric',
     month: 'long',
@@ -224,7 +243,9 @@ function formatAssetDateGroupLabel(value) {
 function formatShortDateTime(value) {
   if (!value) return '';
   const date = new Date(value);
+
   if (Number.isNaN(date.getTime())) return '';
+
   return new Intl.DateTimeFormat('ko-KR', {
     timeZone: DISPLAY_TIME_ZONE,
     month: '2-digit',
@@ -250,6 +271,7 @@ function syncMapLayout() {
   window.setTimeout(() => {
     naver.maps.Event.trigger(map, 'resize');
     const center = map.getCenter();
+
     if (center) map.setCenter(center);
   }, 0);
 }
@@ -297,14 +319,19 @@ function clearOverlayList(list) {
 
 function kvoArrayToArray(pathLike) {
   const result = [];
+
   if (!pathLike) return result;
-  if (typeof pathLike.getLength === 'function' && typeof pathLike.getAt === 'function') {
+
+  if (pathLike.getLength instanceof Function && pathLike.getAt instanceof Function) {
     for (let i = 0; i < pathLike.getLength(); i += 1) {
       result.push(pathLike.getAt(i));
     }
+
     return result;
   }
+
   if (Array.isArray(pathLike)) return pathLike;
+
   return result;
 }
 
@@ -315,17 +342,21 @@ function polygonPathToCoordinates(pathLike) {
 function geometryToPath(geometry) {
   const coordinates = Array.isArray(geometry?.coordinates) ? geometry.coordinates : [];
   const ring = coordinates.slice();
+
   if (ring.length > 1) {
     const [firstLng, firstLat] = ring[0];
     const [lastLng, lastLat] = ring[ring.length - 1];
+
     if (firstLng === lastLng && firstLat === lastLat) ring.pop();
   }
+
   return ring.map(([lng, lat]) => toLatLng(createLatLngLiteral(lat, lng)));
 }
 
 function createPolygonBounds(path) {
   const bounds = new naver.maps.LatLngBounds();
   path.forEach((latLng) => bounds.extend(latLng));
+
   return bounds;
 }
 
@@ -358,6 +389,7 @@ function createHtmlMarker(position, className, size, innerHtml) {
 function renderSelectedPhotoMarker(asset) {
   clearOverlay(selectedPhotoMarker);
   selectedPhotoMarker = null;
+
   if (!asset || !Number.isFinite(Number(asset.latitude)) || !Number.isFinite(Number(asset.longitude))) return;
   selectedPhotoMarker = createHtmlMarker(
     toLatLng(createLatLngLiteral(asset.latitude, asset.longitude)),
@@ -375,6 +407,7 @@ function selectPhotoCard(assetId) {
 
 function syncLightboxNavButtons() {
   if (photoLightboxPrevButton) photoLightboxPrevButton.disabled = activeLightboxIndex <= 0;
+
   if (photoLightboxNextButton) {
     photoLightboxNextButton.disabled = activeLightboxIndex < 0 || (!activePhotoHasMore && activeLightboxIndex >= activePhotoAssets.length - 1);
   }
@@ -382,11 +415,14 @@ function syncLightboxNavButtons() {
 
 function openPhotoLightboxByIndex(index) {
   const asset = activePhotoAssets[index];
+
   if (!asset || !photoLightboxImage) return;
   activeLightboxIndex = index;
   photoLightboxImage.src = asset.previewUrl;
   photoLightboxImage.alt = asset.originalFileName || asset.assetId;
+
   if (photoLightboxTitle) photoLightboxTitle.textContent = asset.originalFileName || asset.assetId;
+
   if (photoLightboxDate) photoLightboxDate.textContent = `${formatAssetDate(asset.fileCreatedAt)} · ${asset.state || ''} ${asset.city || ''}`.trim();
   selectPhotoCard(asset.assetId);
   renderSelectedPhotoMarker(asset);
@@ -408,21 +444,28 @@ function closePhotoLightbox() {
 
 async function movePhotoLightbox(direction) {
   let nextIndex = activeLightboxIndex + direction;
+
   if (nextIndex < 0) return;
+
   if (nextIndex >= activePhotoAssets.length) {
     if (direction > 0 && activePhotoHasMore) {
       if (photoLightboxDate) photoLightboxDate.textContent = '다음 사진을 불러오는 중입니다...';
       const loaded = await loadMoreClusterPhotos();
+
       if (!loaded) {
         openPhotoLightboxByIndex(activeLightboxIndex);
+
         return;
       }
     } else {
       return;
     }
+
     nextIndex = activeLightboxIndex + direction;
+
     if (nextIndex >= activePhotoAssets.length) return;
   }
+
   openPhotoLightboxByIndex(nextIndex);
 }
 
@@ -436,23 +479,30 @@ function getMergeSelectionClusterKey(cluster = {}) {
 
 function canSelectClusterForMerge(cluster) {
   if (!cluster) return false;
+
   if (cluster.isMergedDisplayCluster) return false;
+
   if ((cluster.mergedClusterCount || 1) > 1) return false;
+
   if (cluster.ruleId || cluster.clusterType === 'single_rule' || cluster.clusterType === 'manual_group') return false;
+
   return Number.isFinite(Number(cluster.latitude)) && Number.isFinite(Number(cluster.longitude));
 }
 
 function isClusterSelectedForMerge(cluster) {
   if (!canSelectClusterForMerge(cluster)) return false;
+
   return selectedMergeClusters.has(getMergeSelectionClusterKey(cluster));
 }
 
 function updateMergeClusterButtons() {
   toggleMergeClustersButton?.classList.toggle('is-active', isSelectingClustersForMerge);
+
   if (toggleMergeClustersButton) {
     toggleMergeClustersButton.title = isSelectingClustersForMerge ? '클러스터 병합 선택 종료' : '클러스터 병합 선택';
     toggleMergeClustersButton.setAttribute('aria-label', isSelectingClustersForMerge ? '클러스터 병합 선택 종료' : '클러스터 병합 선택');
   }
+
   if (applyMergeClustersButton) {
     applyMergeClustersButton.disabled = selectedMergeClusters.size < 2;
     applyMergeClustersButton.title = selectedMergeClusters.size >= 2
@@ -464,6 +514,7 @@ function updateMergeClusterButtons() {
 function refreshClusterMarkerIcons() {
   for (const marker of clusterOverlays.values()) {
     const cluster = marker.__cluster;
+
     if (!cluster) continue;
     marker.setIcon(buildClusterMarkerIcon(cluster));
     marker.__signature = getClusterRenderSignature(cluster);
@@ -472,6 +523,7 @@ function refreshClusterMarkerIcons() {
 
 function clearSelectedMergeClusters({ preserveMode = false } = {}) {
   selectedMergeClusters.clear();
+
   if (!preserveMode) isSelectingClustersForMerge = false;
   updateMergeClusterButtons();
   refreshClusterMarkerIcons();
@@ -480,6 +532,7 @@ function clearSelectedMergeClusters({ preserveMode = false } = {}) {
 function toggleMergeClusterSelection(cluster) {
   if (!canSelectClusterForMerge(cluster)) return false;
   const key = getMergeSelectionClusterKey(cluster);
+
   if (selectedMergeClusters.has(key)) {
     selectedMergeClusters.delete(key);
   } else {
@@ -492,8 +545,10 @@ function toggleMergeClusterSelection(cluster) {
       assetCount: Number(cluster.assetCount) || 0,
     });
   }
+
   updateMergeClusterButtons();
   refreshClusterMarkerIcons();
+
   return true;
 }
 
@@ -503,15 +558,19 @@ function formatClusterLocation(cluster = {}) {
 
 function getClusterDisplayName(cluster = {}) {
   const savedName = String(cluster.name || '').trim();
+
   if (savedName && (cluster.clusterType === 'manual_group' || cluster.clusterType === 'single_rule' || cluster.ruleId)) {
     return savedName;
   }
+
   return formatClusterLocation(cluster);
 }
 
 function formatCoordinateValue(value) {
   const number = Number(value);
+
   if (!Number.isFinite(number)) return '-';
+
   return number.toFixed(6);
 }
 
@@ -519,7 +578,9 @@ function getActiveClusterCoordinateDraft() {
   if (clusterCoordinateDraft && Number.isFinite(clusterCoordinateDraft.latitude) && Number.isFinite(clusterCoordinateDraft.longitude)) {
     return clusterCoordinateDraft;
   }
+
   if (!activePhotoCluster) return null;
+
   return {
     latitude: Number(activePhotoCluster.latitude),
     longitude: Number(activePhotoCluster.longitude),
@@ -528,16 +589,23 @@ function getActiveClusterCoordinateDraft() {
 
 function canEditActivePhotoClusterLocation() {
   if (!activePhotoCluster) return false;
+
   if (activePhotoCluster.isMergedDisplayCluster) return false;
+
   if ((activePhotoCluster.mergedClusterCount || 1) > 1) return false;
+
   return true;
 }
 
 function canEditActivePhotoClusterCoordinates() {
   if (!activePhotoCluster) return false;
+
   if (activePhotoCluster.isMergedDisplayCluster) return false;
+
   if ((activePhotoCluster.mergedClusterCount || 1) > 1) return false;
+
   if (activePhotoCluster.ruleId || activePhotoCluster.clusterType === 'single_rule') return false;
+
   return Number.isFinite(Number(activePhotoCluster.latitude)) && Number.isFinite(Number(activePhotoCluster.longitude));
 }
 
@@ -578,6 +646,7 @@ function startClusterCoordinateEdit() {
   });
   map.panTo(toLatLng(createLatLngLiteral(clusterCoordinateDraft.latitude, clusterCoordinateDraft.longitude)));
   renderPhotoPanelSubtitle();
+
   if (photoPanelStatus) photoPanelStatus.textContent = '핀을 드래그한 뒤 저장을 누르면 이 최소 클러스터의 좌표를 바꿉니다.';
 }
 
@@ -587,16 +656,19 @@ function stopClusterCoordinateEdit({ keepStatus = true } = {}) {
   clusterCoordinateDraft = null;
   clearClusterCoordinateMarker();
   renderPhotoPanelSubtitle();
+
   if (!keepStatus && photoPanelStatus) photoPanelStatus.textContent = '마커를 선택하면 사진이 표시됩니다.';
 }
 
 async function saveClusterCoordinateEdit() {
   if (!activePhotoCluster || !canEditActivePhotoClusterCoordinates()) return;
   const draft = getActiveClusterCoordinateDraft();
+
   if (!draft) return;
 
   isSavingClusterCoordinate = true;
   renderPhotoPanelSubtitle();
+
   if (photoPanelStatus) photoPanelStatus.textContent = '클러스터 좌표를 저장하는 중입니다...';
 
   try {
@@ -624,11 +696,13 @@ async function saveClusterCoordinateEdit() {
 
     stopClusterCoordinateEdit();
     await openPhotoPanelForCluster(reopenedCluster);
+
     if (photoPanelStatus) photoPanelStatus.textContent = `${result.updatedCount || 0}개 사진의 좌표를 변경했습니다.`;
     refreshClustersNow().catch((error) => console.error(error));
   } catch (error) {
     isSavingClusterCoordinate = false;
     renderPhotoPanelSubtitle();
+
     if (photoPanelStatus) photoPanelStatus.textContent = error.message || '클러스터 좌표를 저장하지 못했습니다.';
   }
 }
@@ -636,14 +710,17 @@ async function saveClusterCoordinateEdit() {
 async function mergeSelectedClusters() {
   if (selectedMergeClusters.size < 2) {
     alert('병합할 최소 클러스터를 2개 이상 선택해 주세요.');
+
     return;
   }
 
   const defaultName = `병합 클러스터 ${new Date().toLocaleString('ko-KR')}`;
   const name = window.prompt('병합 그룹 이름', defaultName);
+
   if (name == null) return;
 
   const sources = [...selectedMergeClusters.values()];
+
   if (photoPanelStatus) photoPanelStatus.textContent = `선택한 ${sources.length}개 클러스터를 병합하는 중입니다...`;
 
   const result = await fetchJson('/api/clusters/merge', {
@@ -655,21 +732,26 @@ async function mergeSelectedClusters() {
   clearSelectedMergeClusters();
   resetPhotoPanel();
   await refreshClustersNow();
+
   if (photoPanelStatus) {
     photoPanelStatus.textContent = result.cacheAction === 'seeded'
       ? `클러스터 ${result.mergedSourceCount || sources.length}개를 병합했고 캐시도 이어받았습니다.`
       : `클러스터 ${result.mergedSourceCount || sources.length}개를 병합했고 캐시는 재계산되도록 정리했습니다.`;
   }
+
   alert(`병합 완료: ${result.group?.name || name}`);
 }
 
 function parseClusterLocationInput(value) {
   const normalized = String(value || '').trim().replace(/\s+/g, ' ');
+
   if (!normalized) return { state: '', city: '' };
 
   const parts = normalized.split(' ');
+
   if (parts.length === 1) {
     if (activePhotoCluster?.state) return { state: activePhotoCluster.state, city: parts[0] };
+
     return { state: '', city: parts[0] };
   }
 
@@ -685,6 +767,7 @@ function renderPhotoPanelSubtitle() {
 
   if (!activePhotoCluster) {
     photoPanelSubtitle.textContent = '';
+
     return;
   }
 
@@ -710,7 +793,9 @@ function renderPhotoPanelSubtitle() {
         const nextLocation = parseClusterLocationInput(input.value);
         isSavingPhotoLocation = true;
         input.disabled = true;
+
         if (photoPanelStatus) photoPanelStatus.textContent = '위치 정보를 저장하는 중입니다...';
+
         try {
           const result = await fetchJson('/api/clusters/location', {
             method: 'PUT',
@@ -726,16 +811,19 @@ function renderPhotoPanelSubtitle() {
               city: nextLocation.city,
             }),
           });
+
           activePhotoCluster.state = result.state || '';
           activePhotoCluster.city = result.city || '';
           isEditingPhotoLocation = false;
           isSavingPhotoLocation = false;
           renderPhotoPanelSubtitle();
+
           if (photoPanelStatus) photoPanelStatus.textContent = `${result.updatedCount || 0}개 사진의 위치 정보를 반영했습니다.`;
           refreshClustersNow().catch((error) => console.error(error));
         } catch (error) {
           isSavingPhotoLocation = false;
           input.disabled = false;
+
           if (photoPanelStatus) photoPanelStatus.textContent = error.message || '위치 정보를 저장하지 못했습니다.';
           input.focus();
           input.select();
@@ -822,6 +910,7 @@ function renderPhotoPanelSubtitle() {
     cancelButton.disabled = isSavingClusterCoordinate;
     cancelButton.addEventListener('click', () => {
       stopClusterCoordinateEdit({ keepStatus: true });
+
       if (photoPanelStatus) photoPanelStatus.textContent = '좌표 변경을 취소했습니다.';
     });
     actions.appendChild(cancelButton);
@@ -850,9 +939,12 @@ function resetPhotoPanel() {
   clearClusterCoordinateMarker();
   clearOverlay(selectedPhotoMarker);
   selectedPhotoMarker = null;
+
   if (photoPanelTitle) photoPanelTitle.textContent = '사진';
   renderPhotoPanelSubtitle();
+
   if (photoPanelList) photoPanelList.innerHTML = '';
+
   if (photoPanelStatus) photoPanelStatus.textContent = '마커를 선택하면 사진이 표시됩니다.';
   setPhotoPanelOpen(false);
 }
@@ -862,6 +954,7 @@ function appendPhotoCards(assets) {
   const fragment = document.createDocumentFragment();
   assets.forEach((asset) => {
     const dateKey = getAssetDateKey(asset.fileCreatedAt);
+
     if (dateKey && dateKey !== activePhotoLastDateKey) {
       const section = document.createElement('section');
       section.className = 'photo-date-section';
@@ -894,6 +987,7 @@ function appendPhotoCards(assets) {
     link.className = 'photo-card';
     link.href = asset.previewUrl || '#';
     link.dataset.assetId = asset.assetId;
+
     if (asset.previewUrl) {
       link.addEventListener('click', (event) => {
         event.preventDefault();
@@ -912,6 +1006,7 @@ function appendPhotoCards(assets) {
         <img class="photo-card-image" src="${asset.thumbnailUrl || asset.previewUrl}" alt="${asset.originalFileName || asset.assetId}" loading="lazy" />
       `;
       const image = link.querySelector('.photo-card-image');
+
       if (image && asset.previewUrl && asset.thumbnailUrl && asset.thumbnailUrl !== asset.previewUrl) {
         image.addEventListener('error', () => {
           if (image.dataset.fallbackApplied === 'true') return;
@@ -919,6 +1014,7 @@ function appendPhotoCards(assets) {
           image.src = asset.previewUrl;
         }, { once: true });
       }
+
       if (image && !asset.thumbnailUrl && asset.previewUrl) {
         image.addEventListener('error', () => {
           link.classList.add('is-unavailable');
@@ -939,7 +1035,9 @@ async function loadMoreClusterPhotos() {
   if (!activePhotoCluster || activePhotoLoading || !activePhotoHasMore) return 0;
   activePhotoLoading = true;
   const requestKey = activePhotoRequestKey;
+
   if (photoPanelStatus) photoPanelStatus.textContent = '사진을 불러오는 중입니다...';
+
   try {
     const result = activePhotoCluster.isMergedDisplayCluster
       ? await fetchJson('/api/clusters/assets/merge', {
@@ -959,19 +1057,24 @@ async function loadMoreClusterPhotos() {
       : await fetchJson(`/api/clusters/assets?${activePhotoCluster.ruleId
         ? `ruleId=${encodeURIComponent(activePhotoCluster.ruleId)}`
         : `latitude=${encodeURIComponent(activePhotoCluster.latitude)}&longitude=${encodeURIComponent(activePhotoCluster.longitude)}&precision=${encodeURIComponent(activePhotoCluster.precision || 5)}`}&limit=${photoPageSize}&offset=${activePhotoOffset}`);
+
     if (requestKey !== activePhotoRequestKey) return 0;
     const assets = result.assets || [];
     activePhotoAssets.push(...assets);
     appendPhotoCards(assets);
     activePhotoOffset += assets.length;
-    activePhotoHasMore = typeof result.hasMore === 'boolean' ? result.hasMore : assets.length === photoPageSize;
+    activePhotoHasMore = [true, false].includes(result.hasMore) ? result.hasMore : assets.length === photoPageSize;
+
     if (photoPanelStatus) {
       photoPanelStatus.textContent = activePhotoHasMore ? '아래로 스크롤하면 더 과거 사진을 불러옵니다.' : '마지막 사진까지 표시했습니다.';
     }
+
     syncLightboxNavButtons();
+
     return assets.length;
   } catch (error) {
     if (photoPanelStatus) photoPanelStatus.textContent = error.message || '사진을 불러오지 못했습니다.';
+
     return 0;
   } finally {
     activePhotoLoading = false;
@@ -997,15 +1100,19 @@ async function openPhotoPanelForCluster(cluster) {
   isEditingClusterCoordinate = false;
   isSavingClusterCoordinate = false;
   clusterCoordinateDraft = null;
+
   if (photoPanelTitle) {
     const displayName = getClusterDisplayName(cluster);
     photoPanelTitle.textContent = displayName ? `${displayName} · 사진 ${cluster.assetCount}장` : `사진 ${cluster.assetCount}장`;
   }
+
   renderPhotoPanelSubtitle();
+
   if (photoPanelList) {
     photoPanelList.innerHTML = '';
     photoPanelList.scrollTop = 0;
   }
+
   if (photoPanelStatus) photoPanelStatus.textContent = '사진을 불러오는 중입니다...';
   setPhotoPanelOpen(true);
   await loadMoreClusterPhotos();
@@ -1015,7 +1122,9 @@ async function openPhotoPanelForCluster(cluster) {
 
 function updateEditorModeUi() {
   const isEditing = Boolean(editingRuleId);
+
   if (ruleModalTitle) ruleModalTitle.textContent = isEditing ? '규칙 수정' : '규칙 추가';
+
   if (ruleModalHint) {
     ruleModalHint.textContent = isEditing
       ? '지도에서 폴리곤을 수정한 뒤 이 모달에서 저장하세요.'
@@ -1029,9 +1138,10 @@ function getRuleById(ruleId) {
 
 function clearEditingArtifacts() {
   if (editingPolygon) {
-    if (typeof editingPolygon.setEditable === 'function') editingPolygon.setEditable(false);
+    if (editingPolygon.setEditable instanceof Function) editingPolygon.setEditable(false);
     editingPolygon.setMap(null);
   }
+
   editingPolygon = null;
 }
 
@@ -1067,6 +1177,7 @@ function updateMapCursor() {
 function updatePolygonToolButton() {
   const active = drawMode === 'polygon' || Boolean(editingRuleId);
   startPolygonButton?.classList.toggle('is-active', active);
+
   if (!startPolygonButton) return;
   startPolygonButton.textContent = active ? '✕' : '⬠';
   startPolygonButton.title = active ? '폴리곤/편집 취소' : '폴리곤 그리기';
@@ -1089,14 +1200,15 @@ function setDrawMode(mode) {
   cancelEditing();
   setRuleModalOpen(false);
   updatePolygonToolButton();
+
   if (isMobileLayout()) setMobilePanelOpen(false);
 }
 
 function renderDraft() {
   clearOverlay(draftGuideLine);
-  clearOverlay(draftShape);
+  clearOverlay(draftPolygon);
   draftGuideLine = null;
-  draftShape = null;
+  draftPolygon = null;
 
   if (drawMode !== 'polygon' || draftPoints.length === 0 || !map) return;
   const path = draftPoints.map(toLatLng);
@@ -1110,10 +1222,11 @@ function renderDraft() {
       strokeWeight: 3,
       zIndex: 20,
     });
+
     return;
   }
 
-  draftShape = new naver.maps.Polygon({
+  draftPolygon = new naver.maps.Polygon({
     map,
     paths: path,
     strokeColor: '#ef4444',
@@ -1129,8 +1242,10 @@ function getDraftGeometry() {
   if (drawMode === 'polygon' && draftPoints.length >= 3) {
     const coordinates = draftPoints.map((point) => [point.lng, point.lat]);
     coordinates.push([draftPoints[0].lng, draftPoints[0].lat]);
+
     return { type: 'Polygon', coordinates };
   }
+
   return null;
 }
 
@@ -1138,11 +1253,13 @@ function getPolygonCentroid(geometry) {
   const coordinates = Array.isArray(geometry?.coordinates)
     ? geometry.coordinates.filter((pair) => Array.isArray(pair) && pair.length >= 2)
     : [];
+
   if (coordinates.length < 3) return null;
 
   const ring = [...coordinates];
   const [firstLon, firstLat] = ring[0];
   const [lastLon, lastLat] = ring[ring.length - 1];
+
   if (firstLon !== lastLon || firstLat !== lastLat) {
     ring.push([firstLon, firstLat]);
   }
@@ -1162,6 +1279,7 @@ function getPolygonCentroid(geometry) {
 
   if (Math.abs(areaFactor) < Number.EPSILON) {
     const points = ring.slice(0, -1);
+
     return {
       lng: points.reduce((sum, [lng]) => sum + Number(lng), 0) / points.length,
       lat: points.reduce((sum, [, lat]) => sum + Number(lat), 0) / points.length,
@@ -1177,9 +1295,11 @@ function getPolygonCentroid(geometry) {
 async function autofillAddressFromGeometry(geometry) {
   if (!geometry || geometry.type !== 'Polygon') return;
   const centroid = getPolygonCentroid(geometry);
+
   if (!centroid) return;
 
   setPreviewOutput('폴리곤 중심점 기준 주소를 조회하는 중입니다...');
+
   const result = await fetchJson('/api/reverse-geocode/centroid', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1202,20 +1322,25 @@ function cancelEditing(silent = true) {
   clearEditingArtifacts();
   updateEditorModeUi();
   updatePolygonToolButton();
+
   if (!silent) setPreviewOutput('편집이 취소되었습니다.');
 }
 
 function getEditingGeometry() {
-  if (!editingPolygon || typeof editingPolygon.getPath !== 'function') return null;
+  if (!editingPolygon || !(editingPolygon.getPath instanceof Function)) return null;
   const coordinates = polygonPathToCoordinates(editingPolygon.getPath());
+
   if (coordinates.length < 3) return null;
   coordinates.push([...coordinates[0]]);
+
   return { type: 'Polygon', coordinates };
 }
 
 function startEditingRule(ruleId) {
   const rule = getRuleById(ruleId);
+
   if (!rule) throw new Error('rule을 찾을 수 없습니다.');
+
   if (rule.geometry?.type !== 'Polygon') throw new Error('현재는 polygon만 편집할 수 있습니다.');
 
   cancelEditing();
@@ -1233,7 +1358,8 @@ function startEditingRule(ruleId) {
     fillOpacity: 0.12,
     zIndex: 30,
   });
-  if (typeof editingPolygon.setEditable === 'function') editingPolygon.setEditable(true);
+
+  if (editingPolygon.setEditable instanceof Function) editingPolygon.setEditable(true);
   updateEditorModeUi();
   updatePolygonToolButton();
   map.fitBounds(createPolygonBounds(path), { top: 20, right: 20, bottom: 20, left: 20 });
@@ -1242,6 +1368,7 @@ function startEditingRule(ruleId) {
 
 function getRulePayloadFromForm(geometry) {
   const formData = new FormData(ruleForm);
+
   return {
     name: formData.get('name'),
     ruleType: 'polygon',
@@ -1260,6 +1387,7 @@ function getRulePayloadFromForm(geometry) {
 async function saveEditing() {
   if (!editingRuleId || !editingRuleSnapshot) return null;
   const geometry = getEditingGeometry();
+
   if (!geometry) throw new Error('유효한 polygon이 아닙니다.');
 
   const payload = getRulePayloadFromForm(geometry);
@@ -1270,6 +1398,7 @@ async function saveEditing() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+
   const applyResult = await fetchJson(`/api/rules/${editingRuleId}/apply`, { method: 'POST' });
 
   cancelEditing();
@@ -1281,7 +1410,9 @@ async function saveEditing() {
     rule: result.rule,
     apply: applyResult,
   }, null, 2));
+
   if (isMobileLayout()) setMobilePanelOpen(false);
+
   return result.rule;
 }
 
@@ -1299,20 +1430,26 @@ async function previewRuleById(ruleId) {
 
 async function deleteRuleById(ruleId) {
   const rule = getRuleById(ruleId);
+
   if (!rule) throw new Error('rule을 찾을 수 없습니다.');
+
   if (!confirm(`rule \"${rule.name}\" 를 삭제할까요?`)) return false;
   const res = await fetch(`/api/rules/${ruleId}`, { method: 'DELETE' });
+
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || '삭제 실패');
   }
+
   if (editingRuleId === rule.id) {
     cancelEditing();
     setRuleModalOpen(false);
     resetRuleForm();
   }
+
   setPreviewOutput(`삭제 완료: ${rule.name}`);
   await loadRules();
+
   return true;
 }
 
@@ -1322,6 +1459,7 @@ function closeRuleInfoWindow() {
 
 function bindRuleInfoWindowActions(rule) {
   const root = document.querySelector(`.rule-popup[data-rule-id="${rule.id}"]`);
+
   if (!root) return;
   root.querySelector('[data-action="close"]')?.addEventListener('click', () => {
     closeRuleInfoWindow();
@@ -1338,6 +1476,7 @@ function bindRuleInfoWindowActions(rule) {
 
 function openRuleInfoWindow(rule, position) {
   const currentRule = getRuleById(rule.id) || rule;
+
   if (!ruleInfoWindow) {
     ruleInfoWindow = new naver.maps.InfoWindow({
       borderWidth: 0,
@@ -1372,10 +1511,13 @@ function sortRules(rules) {
   return [...rules].sort((a, b) => {
     const aHasCount = Number.isFinite(a.assetCount);
     const bHasCount = Number.isFinite(b.assetCount);
+
     if (aHasCount && bHasCount) {
       return (b.assetCount - a.assetCount) || (a.priority - b.priority) || String(a.name).localeCompare(String(b.name), 'ko');
     }
+
     if (aHasCount !== bHasCount) return aHasCount ? -1 : 1;
+
     return (a.priority - b.priority) || String(a.name).localeCompare(String(b.name), 'ko');
   });
 }
@@ -1418,6 +1560,7 @@ function renderRuleList(rules) {
 
     item.addEventListener('click', () => {
       resetPhotoPanel();
+
       if (isMobileLayout()) setMobilePanelOpen(false);
       startEditingRule(rule.id);
     });
@@ -1427,12 +1570,14 @@ function renderRuleList(rules) {
 function renderRules(rules, { refreshOverlays = false } = {}) {
   currentRules = sortRules(rules);
   renderRuleList(currentRules);
+
   if (refreshOverlays) renderRuleOverlays(currentRules);
 }
 
 async function loadRuleCounts() {
   const requestSeq = ++ruleCountRequestSeq;
   const data = await fetchJson('/api/rules/counts');
+
   if (requestSeq !== ruleCountRequestSeq) return;
 
   const countMap = new Map(data.counts.map((item) => [item.id, Number(item.assetCount) || 0]));
@@ -1445,50 +1590,70 @@ async function loadRuleCounts() {
 
 function getClusterMarkerSize(cluster) {
   const count = Math.max(1, Number(cluster.assetCount) || 1);
+
   const isRegularSingle = count === 1
     && !cluster.ruleId
     && cluster.clusterType !== 'single_rule'
     && cluster.clusterType !== 'manual_group';
+
   if (isRegularSingle) return 6;
+
   if (count <= 1) return 14;
+
   if (count <= 3) return 16;
+
   if (count <= 10) return 18;
+
   if (count <= 30) return 22;
+
   if (count <= 100) return 26;
+
   if (count <= 300) return 32;
+
   if (count <= 1000) return 38;
+
   return 44;
 }
 
 function buildDisplayClusters(clusters) {
   const zoom = map?.getZoom?.() || 7;
+
   return window.GeoSyncDisplayClustering.buildDisplayClusters(clusters, zoom);
 }
 
 function getClusterMarkerClassName(cluster) {
   const classes = ['cluster-marker'];
+
   if (cluster.isMergedDisplayCluster) classes.push('is-merged');
+
   if (cluster.ruleId || cluster.clusterType === 'single_rule') classes.push('is-rule');
+
   if (cluster.clusterType === 'manual_group') classes.push('is-manual-group');
+
   if (
     Number(cluster.assetCount) === 1
     && !cluster.ruleId
     && cluster.clusterType !== 'single_rule'
     && cluster.clusterType !== 'manual_group'
   ) classes.push('is-single');
+
   if (isClusterSelectedForMerge(cluster)) classes.push('is-selected');
+
   return classes.join(' ');
 }
 
 function buildClusterMarkerIcon(cluster) {
   const size = getClusterMarkerSize(cluster);
   const className = getClusterMarkerClassName(cluster);
+
   const countLabel = Number(cluster.assetCount) > 10
     ? `<span class="cluster-marker-count">${cluster.assetCount > 999 ? '999+' : cluster.assetCount}</span>`
     : '';
+
   const badge = cluster.clusterType === 'manual_group'
     ? '<span class="cluster-marker-badge" aria-hidden="true">🔗</span>'
     : '';
+
   return {
     content: `<div class="${className}" style="width:${size}px;height:${size}px;"><div class="cluster-marker-inner"></div>${countLabel}${badge}</div>`,
     size: new naver.maps.Size(size, size),
@@ -1514,24 +1679,30 @@ function createClusterMarker(cluster) {
     position: toLatLng(createLatLngLiteral(cluster.latitude, cluster.longitude)),
     icon: buildClusterMarkerIcon(cluster),
   });
+
   marker.__cluster = cluster;
   marker.__signature = getClusterRenderSignature(cluster);
   naver.maps.Event.addListener(marker, 'click', () => {
     if (drawMode === 'polygon') return;
     const activeCluster = marker.__cluster || cluster;
+
     if (isSelectingClustersForMerge) {
       if (!toggleMergeClusterSelection(activeCluster) && photoPanelStatus) {
         photoPanelStatus.textContent = '최소 좌표 클러스터만 병합 대상으로 선택할 수 있습니다.';
       }
+
       return;
     }
+
     const target = toLatLng(createLatLngLiteral(activeCluster.latitude, activeCluster.longitude));
     map.panTo(target);
     openPhotoPanelForCluster(activeCluster).catch((error) => {
       console.error(error);
+
       if (photoPanelStatus) photoPanelStatus.textContent = error.message || '사진을 불러오지 못했습니다.';
     });
   });
+
   return marker;
 }
 
@@ -1539,6 +1710,7 @@ function clearClusterOverlays() {
   for (const marker of clusterOverlays.values()) {
     clearOverlay(marker);
   }
+
   clusterOverlays.clear();
 }
 
@@ -1550,10 +1722,12 @@ function clearDisplayGridOverlays() {
 
 function renderDisplayGridOverlays(displayClusters) {
   clearDisplayGridOverlays();
+
   if (!isDisplayGridVisible || !map) return;
 
   displayClusters.forEach((cluster) => {
     const grid = cluster?.displayGrid;
+
     if (!grid) return;
     displayGridOverlays.push(new naver.maps.Rectangle({
       map,
@@ -1591,6 +1765,7 @@ function resetClusterRenderState() {
 
 function refreshClustersNow() {
   resetClusterRenderState();
+
   return loadClusters();
 }
 
@@ -1609,11 +1784,13 @@ function renderClusters(clusters) {
 
     if (existingMarker) {
       existingMarker.__cluster = cluster;
+
       if (existingMarker.__signature !== nextSignature) {
         existingMarker.setPosition(toLatLng(createLatLngLiteral(cluster.latitude, cluster.longitude)));
         existingMarker.setIcon(buildClusterMarkerIcon(cluster));
         existingMarker.__signature = nextSignature;
       }
+
       return;
     }
 
@@ -1629,15 +1806,20 @@ function renderClusters(clusters) {
 
 async function fetchJson(url, options) {
   let res = await fetch(url, attachAdminToken(options));
+
   if (res.status === 401) {
     const input = window.prompt('관리자 토큰을 입력해 주세요.');
+
     if (input && input.trim()) {
       setAdminToken(input.trim());
       res = await fetch(url, attachAdminToken(options));
     }
   }
+
   const data = await res.json().catch(() => ({}));
+
   if (!res.ok) throw new Error(data.error || '요청 실패');
+
   return data;
 }
 
@@ -1649,17 +1831,22 @@ function setRestartConfirmModalOpen(open) {
 function closeRestartConfirmModal() {
   setRestartConfirmModalOpen(false);
   restartModalOnApprove = null;
+
   if (restartConfirmApproveButton) restartConfirmApproveButton.disabled = false;
 }
 
 function openRestartConfirmModal({ title, message, approveLabel, onApprove }) {
   restartModalOnApprove = onApprove;
+
   if (restartConfirmTitle) restartConfirmTitle.textContent = title || '재시작 확인';
+
   if (restartConfirmMessage) restartConfirmMessage.textContent = message || '재시작을 진행하시겠습니까?';
+
   if (restartConfirmApproveButton) {
     restartConfirmApproveButton.textContent = approveLabel || '재시작';
     restartConfirmApproveButton.disabled = false;
   }
+
   setRestartConfirmModalOpen(true);
 }
 
@@ -1670,20 +1857,24 @@ function scrollWorkerLogsToLatest() {
 
 function setWorkerAutoRefresh(enabled) {
   workerAutoRefreshEnabled = enabled;
+
   if (workerAutoRefreshTimer) {
     clearInterval(workerAutoRefreshTimer);
     workerAutoRefreshTimer = null;
   }
+
   if (autoRefreshWorkerButton) {
     autoRefreshWorkerButton.classList.toggle('is-active', enabled);
     autoRefreshWorkerButton.setAttribute('aria-pressed', enabled ? 'true' : 'false');
     autoRefreshWorkerButton.textContent = enabled ? '자동 새로고침 켜짐' : '자동 새로고침';
   }
+
   if (!enabled) return;
   workerAutoRefreshTimer = setInterval(() => {
     loadWorkerSnapshot({ showLoading: false }).catch((error) => {
       console.error(error);
       setWorkerAutoRefresh(false);
+
       if (workerStatus) workerStatus.textContent = error.message || '워커 상태를 불러오지 못했습니다.';
     });
   }, 10000);
@@ -1691,6 +1882,7 @@ function setWorkerAutoRefresh(enabled) {
 
 async function copyWorkerLogs() {
   const text = latestWorkerLogText || workerLogs?.textContent || '';
+
   if (!text.trim()) return;
   await navigator.clipboard.writeText(text);
 }
@@ -1698,13 +1890,16 @@ async function copyWorkerLogs() {
 async function downloadWorkerLogs() {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   let res = await fetch(`/api/admin/worker/logs/download?logLimit=500&tz=${encodeURIComponent(DISPLAY_TIME_ZONE)}`, attachAdminToken());
+
   if (res.status === 401) {
     const input = window.prompt('관리자 토큰을 입력해 주세요.');
+
     if (input && input.trim()) {
       setAdminToken(input.trim());
       res = await fetch(`/api/admin/worker/logs/download?logLimit=500&tz=${encodeURIComponent(DISPLAY_TIME_ZONE)}`, attachAdminToken());
     }
   }
+
   if (!res.ok) throw new Error('로그 다운로드에 실패했습니다.');
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
@@ -1732,11 +1927,13 @@ function renderWorkerSnapshot(snapshot) {
     workerRuns.innerHTML = '';
     (snapshot.runs || []).slice(0, 4).forEach((run) => {
       const summary = run.summary || {};
+
       const parts = [
         `${formatShortDateTime(run.startedAt)} ${run.status}`,
         Number.isFinite(Number(summary.totalUpdated)) ? `반영 ${summary.totalUpdated}건` : '',
         run.error ? `오류 ${run.error}` : '',
       ].filter(Boolean).join(' · ');
+
       appendKeyValueRow(workerRuns, 'worker-run-row', run.forceUpdate ? '수동 실행' : '정기 실행', parts);
     });
   }
@@ -1757,16 +1954,19 @@ async function loadWorkerSnapshot({ showLoading = true } = {}) {
 
 async function restartServices(target) {
   const label = target === 'all' ? '전체' : '워커';
+
   if (workerStatus) workerStatus.textContent = `${label} 재시작 요청 중...`;
   restartWorkerButton && (restartWorkerButton.disabled = true);
   restartAllButton && (restartAllButton.disabled = true);
   saveSettingsButton && (saveSettingsButton.disabled = true);
+
   try {
     await fetchJson('/api/admin/restart', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ target }),
     });
+
     if (workerStatus) workerStatus.textContent = `${label} 재시작 요청 완료. 상태를 다시 불러옵니다.`;
     await loadWorkerSnapshot({ showLoading: false });
   } finally {
@@ -1789,6 +1989,7 @@ function renderSettings(settingsPayload) {
     label.appendChild(title);
 
     let input;
+
     if (setting.type === 'boolean') {
       input = document.createElement('input');
       input.type = 'checkbox';
@@ -1797,8 +1998,10 @@ function renderSettings(settingsPayload) {
       input = document.createElement('input');
       input.type = setting.type === 'number' ? 'number' : 'text';
       input.value = setting.secret ? '' : (setting.value || '');
+
       if (setting.secret) input.placeholder = setting.isSet ? '변경할 때만 새 값 입력' : '값 없음';
     }
+
     input.dataset.key = setting.key;
     input.dataset.type = setting.type;
     label.appendChild(input);
@@ -1823,7 +2026,9 @@ async function loadSettings() {
 function formatUpdatedAt(value) {
   if (!value) return '-';
   const date = new Date(value);
+
   if (Number.isNaN(date.getTime())) return '-';
+
   return date.toLocaleString('ko-KR');
 }
 
@@ -1868,6 +2073,7 @@ function renderCachePagination() {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'cache-page-button';
+
     if (active) button.classList.add('is-active');
     button.textContent = label;
     button.disabled = disabled;
@@ -1875,17 +2081,21 @@ function renderCachePagination() {
       cachePage = targetPage;
       loadClusterCacheList().catch((error) => {
         console.error(error);
+
         if (cacheStatus) cacheStatus.textContent = error.message || '캐시 목록을 불러오지 못했습니다.';
       });
     });
+
     return button;
   };
 
   cachePagination.appendChild(makeButton('«', 1, false, current === 1));
   cachePagination.appendChild(makeButton('‹', Math.max(1, current - 1), false, current === 1));
+
   for (let page = start; page <= end; page += 1) {
     cachePagination.appendChild(makeButton(String(page), page, page === current));
   }
+
   cachePagination.appendChild(makeButton('›', Math.min(totalPages, current + 1), false, current === totalPages));
   cachePagination.appendChild(makeButton('»', totalPages, false, current === totalPages));
 }
@@ -1902,6 +2112,7 @@ function renderClusterCacheList(caches = []) {
     td.textContent = '캐시 데이터가 없습니다.';
     tr.appendChild(td);
     cacheTableBody.appendChild(tr);
+
     return;
   }
 
@@ -1955,6 +2166,7 @@ function renderClusterCacheList(caches = []) {
     saveButton.addEventListener('click', async () => {
       saveButton.disabled = true;
       saveButton.textContent = '저장 중...';
+
       try {
         const updated = await fetchJson(`/api/clusters/cache/${encodeURIComponent(item.cacheKey || '')}`, {
           method: 'PUT',
@@ -1966,7 +2178,9 @@ function renderClusterCacheList(caches = []) {
             failureReason: failureInput.value,
           }),
         });
+
         updatedTd.textContent = formatUpdatedAt(updated.updatedAt);
+
         if (cacheStatus) cacheStatus.textContent = `저장 완료: ${updated.cacheKey}`;
       } catch (error) {
         if (cacheStatus) cacheStatus.textContent = error.message || '캐시 저장에 실패했습니다.';
@@ -1988,13 +2202,16 @@ async function loadClusterCacheList() {
   const params = new URLSearchParams();
   params.set('page', String(cachePage));
   params.set('pageSize', String(cachePageSize));
+
   if (cacheFilterStateSelect?.value) params.set('state', cacheFilterStateSelect.value);
+
   if (cacheFilterCitySelect?.value) params.set('city', cacheFilterCitySelect.value);
   const data = await fetchJson(`/api/clusters/cache?${params.toString()}`);
   renderClusterCacheList(data.caches || []);
   cacheTotalPages = Number(data.pagination?.totalPages || 1);
   cachePage = Number(data.pagination?.page || cachePage);
   renderCachePagination();
+
   if (cacheStatus) {
     cacheStatus.textContent = `총 ${Number(data.pagination?.total || 0)}개 캐시 · ${cachePage}/${cacheTotalPages} 페이지`;
   }
@@ -2007,10 +2224,13 @@ async function loadCacheStates() {
 
 async function loadCacheCities() {
   const state = cacheFilterStateSelect?.value || '';
+
   if (!state) {
     renderCacheCityOptions([]);
+
     return;
   }
+
   const data = await fetchJson(`/api/clusters/cache/filter/cities?state=${encodeURIComponent(state)}`);
   renderCacheCityOptions(data.cities || []);
 }
@@ -2021,12 +2241,14 @@ async function saveSettings() {
   settingsForm.querySelectorAll('input[data-key]').forEach((input) => {
     settings[input.dataset.key] = input.type === 'checkbox' ? (input.checked ? 'true' : 'false') : input.value;
   });
+
   if (settingsStatus) settingsStatus.textContent = '환경 설정을 저장하는 중입니다.';
   renderSettings(await fetchJson('/api/admin/settings', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ settings }),
   }));
+
   if (settingsStatus) settingsStatus.textContent = '저장했습니다. 재시작을 하면 새 설정이 즉시 반영됩니다.';
   openRestartConfirmModal({
     title: '설정 저장 완료',
@@ -2034,6 +2256,7 @@ async function saveSettings() {
     approveLabel: '전체 재시작',
     onApprove: async () => {
       await restartServices('all');
+
       if (settingsStatus) settingsStatus.textContent = '전체 재시작을 요청했습니다.';
     },
   });
@@ -2055,6 +2278,7 @@ async function loadClusters() {
   const bounds = map.getBounds();
   const sw = bounds.getSW();
   const ne = bounds.getNE();
+
   const params = new URLSearchParams({
     south: sw.y.toString(),
     north: ne.y.toString(),
@@ -2062,8 +2286,10 @@ async function loadClusters() {
     east: ne.x.toString(),
     zoom: map.getZoom().toString(),
   });
+
   const requestSeq = ++clusterRequestSeq;
   let data;
+
   try {
     data = await fetchJson(`/api/clusters?${params.toString()}`, {
       signal: requestController.signal,
@@ -2074,6 +2300,7 @@ async function loadClusters() {
   } finally {
     if (clusterRequestController === requestController) clusterRequestController = null;
   }
+
   if (requestSeq < latestClusterRenderSeq) return;
   latestClusterRenderSeq = requestSeq;
   renderClusters(data.clusters);
@@ -2088,20 +2315,26 @@ async function handleMapClick(event) {
 async function handleRuleSubmit(submitMode) {
   if (editingRuleId) {
     const savedRule = await saveEditing();
+
     if (submitMode === 'save-apply' && savedRule?.id) {
       await applyRuleById(savedRule.id);
     }
+
     resetRuleForm();
+
     return;
   }
 
   const geometry = getDraftGeometry();
+
   if (!geometry) {
     alert('먼저 지도에서 polygon을 그려주세요.');
+
     return;
   }
 
   const payload = getRulePayloadFromForm(geometry);
+
   const created = await fetchJson('/api/rules', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -2127,13 +2360,16 @@ async function loadNaverMapsScript() {
   if (window.naver?.maps) return;
   const config = await loadRuntimeConfig();
   const clientId = String(config.naverMapsClientId || '').trim();
+
   if (!clientId) throw new Error('NAVER_MAPS_CLIENT_ID 또는 NAVER_CLIENT_ID가 필요합니다.');
 
   await new Promise((resolve, reject) => {
     const existing = document.querySelector('script[data-naver-maps-sdk="true"]');
+
     if (existing) {
       existing.addEventListener('load', resolve, { once: true });
       existing.addEventListener('error', () => reject(new Error('네이버 지도 SDK를 불러오지 못했습니다.')), { once: true });
+
       return;
     }
 
@@ -2176,28 +2412,37 @@ function bindUiEvents() {
   document.getElementById('start-polygon').addEventListener('click', () => {
     if (drawMode === 'polygon' || editingRuleId) {
       cancelPolygonOrEditMode();
+
       return;
     }
+
     setDrawMode('polygon');
   });
   document.getElementById('clear-shape').addEventListener('click', () => resetDraft());
   document.getElementById('finish-shape').addEventListener('click', () => {
     if (editingRuleId) {
       const geometry = getEditingGeometry();
+
       if (!geometry) {
         alert('완성된 도형이 없습니다.');
+
         return;
       }
+
       updateEditorModeUi();
       setRuleModalOpen(true);
+
       return;
     }
 
     const geometry = getDraftGeometry();
+
     if (!geometry) {
       alert('완성된 도형이 없습니다.');
+
       return;
     }
+
     autofillAddressFromGeometry(geometry)
       .then(() => {
         updateEditorModeUi();
@@ -2214,6 +2459,7 @@ function bindUiEvents() {
   document.getElementById('refresh-rules').addEventListener('click', loadRules);
   refreshWorkerButton?.addEventListener('click', () => loadWorkerSnapshot().catch((error) => {
     console.error(error);
+
     if (workerStatus) workerStatus.textContent = error.message || '워커 상태를 불러오지 못했습니다.';
   }));
   restartWorkerButton?.addEventListener('click', () => {
@@ -2249,6 +2495,7 @@ function bindUiEvents() {
   }));
   saveSettingsButton?.addEventListener('click', () => saveSettings().catch((error) => {
     console.error(error);
+
     if (settingsStatus) settingsStatus.textContent = error.message || '환경 설정을 저장하지 못했습니다.';
   }));
   restartConfirmCloseButton?.addEventListener('click', closeRestartConfirmModal);
@@ -2257,16 +2504,21 @@ function bindUiEvents() {
   restartConfirmApproveButton?.addEventListener('click', async () => {
     if (!restartModalOnApprove) {
       closeRestartConfirmModal();
+
       return;
     }
+
     restartConfirmApproveButton.disabled = true;
+
     try {
       await restartModalOnApprove();
       closeRestartConfirmModal();
     } catch (error) {
       console.error(error);
       const message = error?.message || '재시작 요청에 실패했습니다.';
+
       if (settingsStatus) settingsStatus.textContent = message;
+
       if (workerStatus) workerStatus.textContent = message;
       alert(message);
       restartConfirmApproveButton.disabled = false;
@@ -2274,12 +2526,14 @@ function bindUiEvents() {
   });
   refreshCacheButton?.addEventListener('click', () => loadClusterCacheList().catch((error) => {
     console.error(error);
+
     if (cacheStatus) cacheStatus.textContent = error.message || '캐시 목록을 불러오지 못했습니다.';
   }));
   cacheFilterStateSelect?.addEventListener('change', () => {
     cachePage = 1;
     loadCacheCities().then(() => loadClusterCacheList()).catch((error) => {
       console.error(error);
+
       if (cacheStatus) cacheStatus.textContent = error.message || '캐시 목록을 불러오지 못했습니다.';
     });
   });
@@ -2287,6 +2541,7 @@ function bindUiEvents() {
     cachePage = 1;
     loadClusterCacheList().catch((error) => {
       console.error(error);
+
       if (cacheStatus) cacheStatus.textContent = error.message || '캐시 목록을 불러오지 못했습니다.';
     });
   });
@@ -2295,6 +2550,7 @@ function bindUiEvents() {
     cachePage = 1;
     loadClusterCacheList().catch((error) => {
       console.error(error);
+
       if (cacheStatus) cacheStatus.textContent = error.message || '캐시 목록을 불러오지 못했습니다.';
     });
   });
@@ -2306,6 +2562,7 @@ function bindUiEvents() {
   });
   toggleMergeClustersButton?.addEventListener('click', () => {
     const next = !isSelectingClustersForMerge;
+
     if (next) {
       cancelPolygonOrEditMode();
       resetPhotoPanel();
@@ -2313,15 +2570,20 @@ function bindUiEvents() {
       selectedMergeClusters.clear();
       updateMergeClusterButtons();
       refreshClusterMarkerIcons();
+
       if (photoPanelStatus) photoPanelStatus.textContent = '병합할 최소 좌표 클러스터를 클릭해 선택하세요.';
+
       return;
     }
+
     clearSelectedMergeClusters();
+
     if (photoPanelStatus) photoPanelStatus.textContent = '클러스터 병합 선택을 종료했습니다.';
   });
   applyMergeClustersButton?.addEventListener('click', () => {
     mergeSelectedClusters().catch((error) => {
       console.error(error);
+
       if (photoPanelStatus) photoPanelStatus.textContent = error.message || '클러스터 병합에 실패했습니다.';
       alert(error.message || '클러스터 병합에 실패했습니다.');
     });
@@ -2341,23 +2603,33 @@ function bindUiEvents() {
     if (event.key === 'Escape') {
       if (ruleModal?.classList.contains('is-open')) {
         closeRuleModal();
+
         return;
       }
+
       if (isEditingClusterCoordinate) {
         stopClusterCoordinateEdit({ keepStatus: true });
+
         if (photoPanelStatus) photoPanelStatus.textContent = '좌표 변경을 취소했습니다.';
+
         return;
       }
+
       if (isSelectingClustersForMerge) {
         clearSelectedMergeClusters();
+
         if (photoPanelStatus) photoPanelStatus.textContent = '클러스터 병합 선택을 종료했습니다.';
+
         return;
       }
+
       closePhotoLightbox();
     }
+
     if (event.key === 'ArrowLeft' && photoLightbox?.classList.contains('is-open')) {
       movePhotoLightbox(-1).catch((error) => console.error(error));
     }
+
     if (event.key === 'ArrowRight' && photoLightbox?.classList.contains('is-open')) {
       movePhotoLightbox(1).catch((error) => console.error(error));
     }
@@ -2371,9 +2643,11 @@ function bindUiEvents() {
   photoPanelList?.addEventListener('scroll', () => {
     if (!photoPanelList || activePhotoLoading || !activePhotoHasMore) return;
     const remaining = photoPanelList.scrollHeight - photoPanelList.scrollTop - photoPanelList.clientHeight;
+
     if (remaining < 240) {
       loadMoreClusterPhotos().catch((error) => {
         console.error(error);
+
         if (photoPanelStatus) photoPanelStatus.textContent = error.message || '사진을 불러오지 못했습니다.';
       });
     }

@@ -6,6 +6,7 @@ function stripBom(text) {
 
 function looksMojibake(text) {
   if (!text) return false;
+
   return /[�ÃÐ¢]/.test(text);
 }
 
@@ -27,9 +28,11 @@ try {
 
     for (let i = 2; i < lines.length; i++) {
         const line = lines[i].trim();
+
         if (!line) continue;
 
         const cols = line.split(',');
+
         if (cols.length < 8) continue;
 
         const sido = cols[2] ? cols[2].replace(/"/g, '').trim() : '';
@@ -52,6 +55,7 @@ try {
         }
 
         const cleanEng = engName.replace(/-(do|si|gun|gu|eup|myeon|dong|ri)$/i, '').trim();
+
         if (cleanEng && cleanEng !== engName && !mapping[cleanEng]) {
             mapping[cleanEng] = targetKor;
         }

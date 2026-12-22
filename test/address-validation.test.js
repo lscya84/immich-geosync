@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+
 const {
   normalizeAdministrativeKey,
   isSouthKoreanAddress,
@@ -39,6 +40,7 @@ test('returns extreme points only for a spatially spread cluster', () => {
       { latitude: 37.5, longitude: 126.9002 },
     ],
   };
+
   assert.ok(getBoundaryValidationPoints(cluster, 10).length >= 2);
   assert.equal(getBoundaryValidationPoints(cluster, 100).length, 0);
 });

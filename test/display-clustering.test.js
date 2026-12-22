@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+
 const {
   buildDisplayClusters,
   getBaseGridSize,
@@ -28,6 +29,7 @@ test('수동 그룹과 단일 규칙은 일반 위치점 집계와 분리한다'
     makeCluster(901, { clusterType: 'manual_group', groupId: 'group-1' }),
     makeCluster(902, { clusterType: 'single_rule', ruleId: 'rule-1' }),
   ];
+
   const result = buildDisplayClusters(clusters, 18);
   assert.ok(result.some((cluster) => cluster.groupId === 'group-1'));
   assert.ok(result.some((cluster) => cluster.ruleId === 'rule-1'));

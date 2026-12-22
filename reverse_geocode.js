@@ -1,4 +1,5 @@
 require('dotenv').config({ path: process.env.DOTENV_PATH || '/app/.env' });
+
 const { reverseGeocode } = require('./lib/geocode');
 
 const config = {

@@ -11,12 +11,15 @@ test('both providers must explicitly confirm no result', () => {
   const vworld = { attempted: true, statusCode: 200, reason: 'NOT_FOUND' };
   const naver = { attempted: true, statusCode: 200, resultCode: 3 };
   assert.equal(isNotFoundDiagnostics({ vworld, naver }), true);
+
   for (const change of [{ attempted: false }, { statusCode: 429 }, { reason: 'ERROR' }]) {
     assert.equal(isNotFoundDiagnostics({ vworld: { ...vworld, ...change }, naver }), false);
   }
+
   for (const change of [{ resultCode: 0 }, { statusCode: 500 }, { attempted: false }, { resultCode: undefined }]) {
     assert.equal(isNotFoundDiagnostics({ vworld, naver: { ...naver, ...change } }), false);
   }
+
   assert.equal(isNotFoundDiagnostics(null), false);
 });
 
@@ -25,6 +28,7 @@ test('inland, islands, coast, invalid coordinates and missing index are not offs
     [35.159, 129.16], [40, 140], [NaN, 129]]) {
     assert.equal(offshoreHint(coast, cluster(...p)), null, p.join(','));
   }
+
   assert.equal(offshoreHint(null, cluster(36, 131)), null);
 });
 
@@ -45,6 +49,7 @@ test('provider diagnostics distinguish a normal miss from an expired key', async
     ok: true, statusCode: 200,
     data: url.includes('vworld.kr') ? { response: { status } } : { status: { code: 3, message: 'no results' }, results: [] },
   });
+
   try {
     const { reverseGeocode } = require('../lib/geocode');
     const config = { vworldKey: 'example', naverId: 'example', naverSecret: 'example' };

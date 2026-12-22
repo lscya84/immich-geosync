@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+
 const {
   buildCoordinateBuckets,
   buildSpatialGridKey,
@@ -7,6 +8,7 @@ const {
   selectRepresentativeCoordinate,
   partitionRowsByRules,
 } = require('../lib/spatial-clustering');
+
 const { findMatchingRule } = require('../lib/override-rules');
 
 function row(assetId, latitude, longitude) {
@@ -53,6 +55,7 @@ test('representative coordinate is always one of the actual coordinates', () => 
     row('b', 37.50002, 126.90002),
     row('c', 37.50004, 126.90004),
   ];
+
   const representative = selectRepresentativeCoordinate(rows);
 
   assert.ok(rows.some((item) =>
@@ -73,6 +76,7 @@ test('polygon override partitions assets by each actual coordinate', () => {
       ],
     },
   };
+
   const inside = row('inside-asset', 37.505, 126.905);
   const outside = row('outside-asset', 37.505, 126.915);
   const result = partitionRowsByRules([inside, outside], [rule], findMatchingRule);

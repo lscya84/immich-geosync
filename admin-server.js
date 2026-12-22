@@ -5,6 +5,7 @@ const { promisify } = require('util');
 const { reverseGeocode } = require('./lib/geocode');
 const { getPolygonCentroid } = require('./lib/cluster-rule-address');
 const { listSettings, updateSettings } = require('./lib/env-settings');
+
 const {
   ensureAdminTables,
   listRules,
@@ -59,15 +60,18 @@ function adminDebug(event, payload = {}) {
 function isPathInsideRoot(candidatePath, rootPath) {
   const normalizedRoot = path.resolve(rootPath);
   const normalizedCandidate = path.resolve(candidatePath);
+
   return normalizedCandidate === normalizedRoot || normalizedCandidate.startsWith(`${normalizedRoot}${path.sep}`);
 }
 
 function resolveUploadAssetPath(dbPath) {
   const rawPath = String(dbPath || '').trim();
+
   if (!rawPath) return '';
 
   const normalizedUploadRoot = path.resolve(uploadRoot);
   const normalizedDbPath = path.resolve(rawPath);
+
   if (isPathInsideRoot(normalizedDbPath, normalizedUploadRoot)) {
     return normalizedDbPath;
   }
@@ -75,6 +79,7 @@ function resolveUploadAssetPath(dbPath) {
   if (isPathInsideRoot(normalizedDbPath, legacyUploadRoot)) {
     const relativePath = path.relative(path.resolve(legacyUploadRoot), normalizedDbPath);
     const mappedPath = path.resolve(normalizedUploadRoot, relativePath);
+
     if (isPathInsideRoot(mappedPath, normalizedUploadRoot)) {
       return mappedPath;
     }
@@ -84,7 +89,9 @@ function resolveUploadAssetPath(dbPath) {
 }
 
 app.use(express.json({ limit: '1mb' }));
+
 app.use('/admin', express.static(path.join(__dirname, 'admin')));
+
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -96,9 +103,11 @@ app.use((req, res, next) => {
 app.use('/api', (req, res, next) => {
   if (!adminApiToken) return next();
   const provided = String(req.header('x-admin-token') || '').trim();
+
   if (!provided || provided !== adminApiToken) {
     return res.status(401).json({ error: '관리자 인증이 필요합니다.' });
   }
+
   return next();
 });
 
@@ -126,21 +135,30 @@ function buildRasterMapStyle({ name, tileUrl, attribution }) {
 }
 
 function validateRulePayload(body) {
-  if (!body || typeof body !== 'object') return '요청 본문이 필요합니다.';
-  if (!body.name || typeof body.name !== 'string') return 'name은 필수입니다.';
+  if (!body || Object(body) !== body) return '요청 본문이 필요합니다.';
+
+  if (!body.name || Object.prototype.toString.call(body.name) !== '[object String]') return 'name은 필수입니다.';
+
   if (!['point', 'polygon'].includes(body.ruleType)) return 'ruleType은 point 또는 polygon이어야 합니다.';
-  if (!body.geometry || typeof body.geometry !== 'object') return 'geometry는 필수입니다.';
+
+  if (!body.geometry || Object(body.geometry) !== body.geometry) return 'geometry는 필수입니다.';
+
   if (body.applyAsOverride === false && body.treatAsSingleCluster !== true) {
     return 'override 또는 single cluster 중 하나는 활성화되어야 합니다.';
   }
+
   return null;
 }
 
 function validateGroupPayload(body) {
-  if (!body || typeof body !== 'object') return '요청 본문이 필요합니다.';
-  if (!body.name || typeof body.name !== 'string') return 'name은 필수입니다.';
-  if (!body.geometry || typeof body.geometry !== 'object') return 'geometry는 필수입니다.';
+  if (!body || Object(body) !== body) return '요청 본문이 필요합니다.';
+
+  if (!body.name || Object.prototype.toString.call(body.name) !== '[object String]') return 'name은 필수입니다.';
+
+  if (!body.geometry || Object(body.geometry) !== body.geometry) return 'geometry는 필수입니다.';
+
   if (body.geometry.type !== 'Polygon') return 'group geometry는 polygon만 지원합니다.';
+
   return null;
 }
 
@@ -165,12 +183,15 @@ app.get('/api/admin/worker', async (req, res) => {
 app.get('/api/admin/worker/logs/download', async (req, res) => {
   try {
     const snapshot = await getWorkerStatus({ logLimit: req.query.logLimit || 500 });
+
     const lines = (snapshot.logs || []).map((log) => {
       return `${String(log.level || 'info').toUpperCase()} ${log.message || ''}`;
     });
+
     const body = `${lines.join('\n')}\n`;
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="immich-geosync-worker.log"');
+
     return res.send(body);
   } catch (error) {
     return res.status(500).json({ error: error.message });
@@ -198,14 +219,18 @@ async function restartTarget(target) {
     worker: ['immich-geosync-worker'],
     all: ['immich-geosync-worker', 'immich-geosync-admin'],
   };
+
   const services = map[target];
+
   if (!services) throw new Error('지원하지 않는 재시작 대상입니다.');
   const args = ['compose', 'restart', ...services];
+
   const { stdout, stderr } = await execFileAsync(composeBin, args, {
     cwd: composeDir,
     timeout: restartTimeoutMs,
     maxBuffer: 1024 * 1024,
   });
+
   return {
     target,
     services,
@@ -217,10 +242,13 @@ async function restartTarget(target) {
 app.post('/api/admin/restart', async (req, res) => {
   try {
     const target = String(req.body?.target || '').trim().toLowerCase();
+
     if (!['worker', 'all'].includes(target)) {
       return res.status(400).json({ error: 'target은 worker 또는 all 이어야 합니다.' });
     }
+
     const result = await restartTarget(target);
+
     return res.json({ ok: true, ...result });
   } catch (error) {
     return res.status(500).json({ error: `재시작 실패: ${error.message}` });
@@ -249,11 +277,13 @@ app.get('/map-styles/dark.json', (req, res) => {
 
 app.post('/api/reverse-geocode/centroid', async (req, res) => {
   const geometry = req.body?.geometry;
+
   if (!geometry || geometry.type !== 'Polygon') {
     return res.status(400).json({ error: 'polygon geometry가 필요합니다.' });
   }
 
   const centroid = getPolygonCentroid(geometry);
+
   if (!centroid) {
     return res.status(400).json({ error: 'polygon 중심점을 계산할 수 없습니다.' });
   }
@@ -307,6 +337,7 @@ app.get('/api/rules/counts', async (req, res) => {
 
 app.post('/api/rules', async (req, res) => {
   const errorMessage = validateRulePayload(req.body);
+
   if (errorMessage) return res.status(400).json({ error: errorMessage });
 
   try {
@@ -319,10 +350,12 @@ app.post('/api/rules', async (req, res) => {
 
 app.put('/api/rules/:id', async (req, res) => {
   const errorMessage = validateRulePayload(req.body);
+
   if (errorMessage) return res.status(400).json({ error: errorMessage });
 
   try {
     const rule = await updateRule(req.params.id, req.body);
+
     if (!rule) return res.status(404).json({ error: 'rule을 찾을 수 없습니다.' });
     res.json({ rule });
   } catch (error) {
@@ -333,6 +366,7 @@ app.put('/api/rules/:id', async (req, res) => {
 app.delete('/api/rules/:id', async (req, res) => {
   try {
     const deleted = await deleteRule(req.params.id);
+
     if (!deleted) return res.status(404).json({ error: 'rule을 찾을 수 없습니다.' });
     res.status(204).end();
   } catch (error) {
@@ -343,6 +377,7 @@ app.delete('/api/rules/:id', async (req, res) => {
 app.post('/api/rules/:id/preview', async (req, res) => {
   try {
     const result = await previewRule(req.params.id);
+
     if (!result) return res.status(404).json({ error: 'rule을 찾을 수 없습니다.' });
     res.json(result);
   } catch (error) {
@@ -353,6 +388,7 @@ app.post('/api/rules/:id/preview', async (req, res) => {
 app.post('/api/rules/:id/apply', async (req, res) => {
   try {
     const result = await applyRule(req.params.id);
+
     if (!result) return res.status(404).json({ error: 'rule을 찾을 수 없습니다.' });
     res.json(result);
   } catch (error) {
@@ -370,6 +406,7 @@ app.get('/api/groups', async (req, res) => {
 
 app.post('/api/groups', async (req, res) => {
   const errorMessage = validateGroupPayload(req.body);
+
   if (errorMessage) return res.status(400).json({ error: errorMessage });
 
   try {
@@ -383,6 +420,7 @@ app.post('/api/groups', async (req, res) => {
 app.delete('/api/groups/:id', async (req, res) => {
   try {
     const deleted = await deleteGroup(req.params.id);
+
     if (!deleted) return res.status(404).json({ error: 'group을 찾을 수 없습니다.' });
     res.status(204).end();
   } catch (error) {
@@ -393,6 +431,7 @@ app.delete('/api/groups/:id', async (req, res) => {
 app.post('/api/groups/:id/preview', async (req, res) => {
   try {
     const result = await previewGroup(req.params.id);
+
     if (!result) return res.status(404).json({ error: 'group을 찾을 수 없습니다.' });
     res.json(result);
   } catch (error) {
@@ -409,6 +448,7 @@ app.get('/api/clusters', async (req, res) => {
       east: Number(req.query.east),
       zoom: Number(req.query.zoom),
     };
+
     const clusters = await listClusters(bounds);
     adminDebug('api.clusters', {
       bounds,
@@ -431,6 +471,7 @@ function withAssetUrls(assets = []) {
 
 function paginateAssets(assets = [], limit = 12) {
   const pageLimit = Math.max(1, Math.min(30, Number(limit) || 12));
+
   return {
     assets: withAssetUrls(assets.slice(0, pageLimit)),
     hasMore: assets.length > pageLimit,
@@ -451,9 +492,11 @@ app.get('/api/clusters/assets', async (req, res) => {
 
   try {
     const pageLimit = Math.max(1, Math.min(30, Number(limit) || 12));
+
     const assets = ruleId
       ? await getRuleClusterAssets(ruleId, pageLimit + 1, offset)
       : await getClusterAssets(latitude, longitude, pageLimit + 1, precision, offset);
+
     const page = paginateAssets(assets, pageLimit);
     adminDebug('api.clusterAssets', {
       ruleId,
@@ -524,6 +567,7 @@ app.put('/api/clusters/location', async (req, res) => {
   if (req.body?.isMergedDisplayCluster) {
     return res.status(400).json({ error: '합쳐진 표시 클러스터는 바로 수정할 수 없습니다.' });
   }
+
   if (Number(req.body?.mergedClusterCount || 1) > 1) {
     return res.status(400).json({ error: '최소단위 클러스터에서만 수정할 수 있습니다.' });
   }
@@ -537,6 +581,7 @@ app.put('/api/clusters/location', async (req, res) => {
       state: req.body?.state,
       city: req.body?.city,
     });
+
     if (!result) return res.status(404).json({ error: '클러스터 대상을 찾을 수 없습니다.' });
     res.json(result);
   } catch (error) {
@@ -548,9 +593,11 @@ app.put('/api/clusters/coordinates', async (req, res) => {
   if (req.body?.isMergedDisplayCluster) {
     return res.status(400).json({ error: '합쳐진 표시 클러스터는 바로 수정할 수 없습니다.' });
   }
+
   if (Number(req.body?.mergedClusterCount || 1) > 1) {
     return res.status(400).json({ error: '최소단위 클러스터에서만 수정할 수 있습니다.' });
   }
+
   if (req.body?.ruleId) {
     return res.status(400).json({ error: 'single cluster rule 중심점은 여기서 직접 바꿀 수 없습니다.' });
   }
@@ -563,6 +610,7 @@ app.put('/api/clusters/coordinates', async (req, res) => {
       nextLatitude: req.body?.nextLatitude,
       nextLongitude: req.body?.nextLongitude,
     });
+
     res.json(result);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -607,6 +655,7 @@ app.put('/api/clusters/cache/:cacheKey', async (req, res) => {
       status: req.body?.status,
       failureReason: req.body?.failureReason,
     });
+
     if (!result) return res.status(404).json({ error: '캐시 항목을 찾을 수 없습니다.' });
     res.json(result);
   } catch (error) {
@@ -617,11 +666,14 @@ app.put('/api/clusters/cache/:cacheKey', async (req, res) => {
 app.get('/api/assets/:id/preview', async (req, res) => {
   try {
     const previewPath = await getAssetPreviewPath(req.params.id);
+
     if (!previewPath) return res.status(404).json({ error: 'preview를 찾을 수 없습니다.' });
     const localPath = resolveUploadAssetPath(previewPath);
+
     if (!localPath) {
       return res.status(400).json({ error: '허용되지 않은 preview 경로입니다.' });
     }
+
     return res.sendFile(localPath, (error) => {
       if (error && !res.headersSent) {
         res.status(error.statusCode || 500).json({ error: 'preview 전송 실패' });
@@ -635,11 +687,14 @@ app.get('/api/assets/:id/preview', async (req, res) => {
 app.get('/api/assets/:id/thumbnail', async (req, res) => {
   try {
     const thumbnailPath = await getAssetThumbnailPath(req.params.id);
+
     if (!thumbnailPath) return res.status(404).json({ error: 'thumbnail을 찾을 수 없습니다.' });
     const localPath = resolveUploadAssetPath(thumbnailPath);
+
     if (!localPath) {
       return res.status(400).json({ error: '허용되지 않은 thumbnail 경로입니다.' });
     }
+
     return res.sendFile(localPath, (error) => {
       if (error && !res.headersSent) {
         res.status(error.statusCode || 500).json({ error: 'thumbnail 전송 실패' });
@@ -654,6 +709,7 @@ async function main() {
   await ensureAdminTables();
   app.listen(port, () => {
     console.log(`🗺️ Immich GeoSync Admin listening on http://0.0.0.0:${port}/admin/`);
+
     if (adminApiToken) {
       console.log('🔐 Admin API token protection: enabled');
     } else {
