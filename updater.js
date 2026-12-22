@@ -45,7 +45,7 @@ const config = {
     boundaryValidationMinSpanMeters: parseInt(process.env.BOUNDARY_VALIDATION_MIN_SPAN_METERS || '10', 10),
 };
 
-const { loadOptionalShoreline, offshoreHint, isNotFoundDiagnostics } = require('./lib/offshore');
+const { loadOptionalShoreline, offshoreHint, writeOffshore, isNotFoundDiagnostics } = require('./lib/offshore');
 const shoreline = loadOptionalShoreline(process.env.GSHHG_FILE);
 const retryNotFound = process.argv.includes('--retry-not-found');
 const isForceMode = process.argv.includes('--force');
@@ -751,7 +751,8 @@ async function main(forceUpdate = false) {
         queryCondition += ` AND (COALESCE("country", '') IN ('', 'South Korea', '대한민국', 'Korea'))`;
 
         if (!forceUpdate) {
-            queryCondition += ` AND ("city" IS NULL OR "city" !~ '[가-힣]')`;
+            const retryEstimates = retryNotFound ? ` OR "city" LIKE '% 해상 (추정)'` : '';
+            queryCondition += ` AND ("city" IS NULL OR "city" !~ '[가-힣]'${retryEstimates})`;
         }
 
         const query = `
@@ -831,7 +832,17 @@ async function main(forceUpdate = false) {
         console.log(` ├─ 경계/국가 검토 대기: ${reviewRequiredClusters.length}개 클러스터 / ${reviewRequiredPhotos}장`);
         console.log(` └─ Cache miss(API 조회 필요): ${apiTrackClusters.length}개 클러스터 / ${apiTrackPhotos}장`);
 
-        let totalUpdated = 0;
+        let offshoreUpdated = 0;
+
+        for (const cluster of negativeCacheClusters) {
+            const cached = addressCache.get(getGeoCacheKeyForCluster(cluster));
+
+            if (cached?.failureReason?.startsWith('offshore:')) {
+                offshoreUpdated += await writeOffshore(client, shoreline, cluster);
+            }
+        }
+
+        let totalUpdated = offshoreUpdated;
         let overrideUpdated = 0;
         let fastTrackUpdated = 0;
         let apiTrackUpdated = 0;
@@ -960,6 +971,9 @@ async function main(forceUpdate = false) {
                     reviewRequiredPhotos += cluster.assetCount;
                 } else if (cacheStatus === 'not_found') {
                     confirmedMisses++;
+                    const updated = await writeOffshore(client, shoreline, cluster);
+                    offshoreUpdated += updated;
+                    totalUpdated += updated;
                 } else {
                     apiFailedClusters++;
 
@@ -1000,6 +1014,7 @@ async function main(forceUpdate = false) {
         console.log(` ├─ API 반영: ${apiTrackUpdated}건`);
         console.log(` ├─ API 시도 클러스터: ${apiAttemptedClusters}개`);
         console.log(` ├─ 실제 VWorld/Naver 성공 클러스터: ${apiCallCount}개`);
+        console.log(` ├─ 해상 추정 위치 반영: ${offshoreUpdated}건`);
         console.log(` ├─ 신규 주소 없음: ${confirmedMisses}개`);
         console.log(` ├─ API 실패 클러스터: ${apiFailedClusters}개`);
         console.log(` └─ 총 DB 반영: ${totalUpdated}건`);
@@ -1025,6 +1040,7 @@ async function main(forceUpdate = false) {
                 apiTrackUpdated,
                 apiAttemptedClusters,
                 apiCallCount,
+                offshoreUpdated,
                 confirmedMisses,
                 apiFailedClusters,
                 totalUpdated,

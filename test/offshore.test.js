@@ -62,3 +62,34 @@ test('provider diagnostics distinguish a normal miss from an expired key', async
     http.fetchJsonDetailed = original;
   }
 });
+
+test('marine labels use a sea and direction without guessing country', () => {
+  const { offshoreLocation } = require('../lib/offshore');
+  const west = offshoreLocation(coast, cluster(37.67778, 125.98));
+  assert.deepEqual(west, { state: '서해', city: '함박도 기준 서쪽 약 4.2km 해상 (추정)' });
+  const strait = offshoreLocation(coast, cluster(34.8, 129.3));
+  assert.equal(strait.state, '대한해협');
+  assert.match(strait.city, /대마도 북단 기준 북서쪽 약 .*km 해상 \(추정\)/);
+});
+
+test('write only state and city for a group still eligible for estimates', async () => {
+  const { writeOffshore } = require('../lib/offshore');
+  const group = cluster(36, 131);
+  let updates = 0;
+
+  const db = { query: async (sql, params) => {
+    updates++;
+    assert.match(sql, /SET "state" = \$1, "city" = \$2\s+FROM/);
+    assert.match(sql, /a.latitude = old.latitude AND a.longitude = old.longitude/);
+    assert.match(sql, /a.city IS NOT DISTINCT FROM old.city/);
+    assert.equal(params[0], '동해');
+    assert.deepEqual(JSON.parse(params[2]), group.points);
+
+    return { rowCount: 1 };
+  } };
+
+  assert.equal(await writeOffshore(db, coast, group), 1);
+  assert.equal(await writeOffshore(db, null, group), 0);
+  assert.equal(await writeOffshore(db, coast, cluster(37.5663, 126.9779)), 0);
+  assert.equal(updates, 1);
+});
