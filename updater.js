@@ -1,5 +1,6 @@
 require('dotenv').config({ path: '/app/.env', quiet: true });
 
+const { canonicalState, splitCoordinates, pointKey } = require('./lib/boundaries');
 const { Client } = require('pg');
 const { openDatabase } = require('./lib/db-retry');
 const { checkCredentials } = require('./lib/providers');
@@ -49,6 +50,8 @@ const config = {
 
 const { loadOptionalShoreline, offshoreHint, writeOffshore, isNotFoundDiagnostics } = require('./lib/offshore');
 const shoreline = loadOptionalShoreline(process.env.GSHHG_FILE);
+const { reloadLandmarks } = require('./lib/landmarks');
+const refreshOffshore = process.argv.includes('--refresh-offshore');
 const retryNotFound = process.argv.includes('--retry-not-found');
 const isForceMode = process.argv.includes('--force');
 const shouldClearCache = process.argv.includes('--clear-cache');
@@ -225,17 +228,17 @@ async function warmUpCache(client) {
                   OR "updated_at" >= CURRENT_TIMESTAMP - ($2 * INTERVAL '1 day'))
          )
          OR (
-             COALESCE("status", 'success') = 'review_required'
+             COALESCE("status", 'success') IN ('review_required','split')
              AND "updated_at" >= CURRENT_TIMESTAMP - ($1 * INTERVAL '1 day')
          )`,
         [CACHE_TTL_DAYS, NOT_FOUND_CACHE_TTL_DAYS],
     );
 
     for (const row of res.rows) {
-        if (retryNotFound && row.status === 'not_found') continue;
+        if (!refreshOffshore && retryNotFound && row.status === 'not_found') continue;
         setMemoryCache(row.cache_key, {
             country: row.country || '',
-            state: row.state,
+            state: canonicalState(row.state),
             city: row.city,
             legalDong: row.legal_dong || '',
             roadAddress: row.road_address || '',
@@ -333,7 +336,7 @@ async function validateClusterAddress(cluster, result) {
         return { valid: false, reason: 'outside-south-korea-or-invalid-state', checkedPoints: 1 };
     }
 
-    if (address.providerAgreement === false) {
+    if (result.summary.resolution === 'review' || (address.providerAgreement === false && result.summary.resolution !== 'common')) {
         return {
             valid: false,
             reason: 'provider-address-mismatch',
@@ -427,6 +430,7 @@ async function getClusterAddress(client, cluster) {
         vworldKey: config.vworldKey,
         apiTimeoutMs: config.apiTimeoutMs,
     }, {
+        verifyBoth: Boolean(cluster.parentKey),
         preferBuildingName: config.appendBuildingName,
         includeRaw: false,
     });
@@ -670,6 +674,41 @@ async function listEnabledClusterGroups(client) {
     }));
 }
 
+// Recalculate existing estimates only. Never re-geocode or assign a country.
+async function refreshEstimates(client) {
+    if (!shoreline) throw new Error('해안선 자료 없음');
+
+    const rows = (await client.query(`
+        SELECT "assetId", latitude, longitude, country, state, city FROM asset_exif
+        WHERE city LIKE '% 기준 %쪽 약 %km 해상 (추정)' OR city LIKE '지도상 해안에서 % 해상 (추정)'
+    `)).rows;
+
+    const groups = clusterRows(rows, config.clusterRadiusMeters);
+    let updated = 0;
+    await client.query('BEGIN');
+
+    try {
+        for (const group of groups) {
+            const candidates = [group.clusterKey, ...group.points.map(pointKey)];
+
+            if (!candidates.some(key => addressCache.get(key)?.failureReason?.startsWith('offshore:'))) continue;
+            const hint = offshoreHint(shoreline, group);
+
+            if (!hint) continue;
+            updated += await writeOffshore(client, shoreline, group);
+            await client.query(`UPDATE custom_geo_geocode_cache SET failure_reason=$1
+                WHERE cache_key=ANY($2::text[]) AND status='not_found' AND failure_reason LIKE 'offshore:%'`,
+            ['offshore:' + hint, candidates]);
+        }
+
+        await client.query('COMMIT');
+        console.log('해상 위치 재계산 완료', { targets: rows.length, updated });
+    } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+    }
+}
+
 async function main(forceUpdate = false) {
     if (isRunning) {
         console.log(`[${nowKst()}] ⏳ 이미 작업이 진행 중입니다. 스킵합니다.`);
@@ -683,7 +722,16 @@ async function main(forceUpdate = false) {
     let client;
 
     try {
+        reloadLandmarks(shoreline);
         client = await openDatabase(Client, config, sleep);
+
+        if (refreshOffshore) {
+            await warmUpCache(client);
+            await refreshEstimates(client);
+
+            return;
+        }
+
         await ensureWorkerMonitorTables(client);
         logClient = await openDatabase(Client, config, sleep);
         activeLogClient = logClient;
@@ -754,7 +802,17 @@ async function main(forceUpdate = false) {
 
         console.log(`[${nowKst()}] 🧩 클러스터링 시작 (반경 ${config.clusterRadiusMeters}m)`);
         const { overrideClusters, remainingRows } = partitionRowsByOverride(res.rows, overrideRules);
-        const clusters = clusterRows(remainingRows, config.clusterRadiusMeters, clusterGroups);
+        const originalGroups = clusterRows(remainingRows, config.clusterRadiusMeters, clusterGroups);
+        const clusters = originalGroups.flatMap(group => splitCoordinates(group, addressCache));
+
+        for (const group of originalGroups) {
+            const existing = addressCache.get(group.clusterKey);
+
+            if (existing?.status !== 'review_required' || !splitCoordinates(group, addressCache)[0].parentKey) continue;
+            await client.query(`UPDATE "custom_geo_geocode_cache" SET status='split', validation_status='split'
+                WHERE cache_key=$1 AND status='review_required' AND failure_reason=$2`, [group.clusterKey, existing.failureReason]);
+        }
+
         const fastTrackClusters = [];
         const negativeCacheClusters = [];
         const reviewRequiredClusters = [];
@@ -956,7 +1014,7 @@ async function main(forceUpdate = false) {
 
                     if (apiFailureLogCount < API_FAILURE_LOG_LIMIT) {
                         apiFailureLogCount++;
-                        console.warn(`[${nowKst()}] ⚠️ API Phase 실패 샘플 ${apiFailureLogCount}/${API_FAILURE_LOG_LIMIT}: clusterKey=${cluster.clusterKey}, vworld=${diagnostics?.vworld?.reason || 'none'}${diagnostics?.vworld?.statusCode ? `(${diagnostics.vworld.statusCode})` : ''}, naver=${diagnostics?.naver?.reason || 'none'}${diagnostics?.naver?.statusCode ? `(${diagnostics.naver.statusCode})` : ''}`);
+                        console.warn(`[${nowKst()}] ⚠️ API Phase 실패 샘플 ${apiFailureLogCount}/${API_FAILURE_LOG_LIMIT}: 그룹=${apiProcessedClusters}, vworld=${diagnostics?.vworld?.reason || 'none'}${diagnostics?.vworld?.statusCode ? `(${diagnostics.vworld.statusCode})` : ''}, naver=${diagnostics?.naver?.reason || 'none'}${diagnostics?.naver?.statusCode ? `(${diagnostics.naver.statusCode})` : ''}`);
                     }
                 }
 
@@ -1024,6 +1082,7 @@ async function main(forceUpdate = false) {
             },
         });
     } catch (err) {
+        if (refreshOffshore || retryNotFound || isForceMode || shouldClearCache || clearCacheOnly) process.exitCode = 1;
         console.error('❌ [DB 에러]', err.message);
 
         if (activeLogClient && activeRunId) {
@@ -1052,8 +1111,8 @@ async function main(forceUpdate = false) {
     }
 }
 
-if (retryNotFound || isForceMode || shouldClearCache || clearCacheOnly) {
-    main(isForceMode).then(() => process.exit(0));
+if (refreshOffshore || retryNotFound || isForceMode || shouldClearCache || clearCacheOnly) {
+    main(isForceMode);
 } else {
     main(false);
     setInterval(() => main(false), config.interval);
